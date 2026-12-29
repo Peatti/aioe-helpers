@@ -60,8 +60,8 @@ You'd be reminded in time to let the engineer in, and the boiler note would say 
 | `state` | Meaning |
 |---------|---------|
 | `waiting` | Asked, and waiting on the user. Shown on the Suggestions page. Only these count towards a helper's limit of waiting suggestions. |
-| `snoozed` | Put off until `until`. From that day on it is waiting again, and shown and counted as one; a snoozed note with no `until` is waiting already. |
-| `answered` | The user answered, and the answer is being filed or has been. |
+| `snoozed` | Put off until `until`. From that day on it is waiting again, and shown and counted as one; a snoozed note with no `until` is waiting already. Snooze in Helpers sets `until` a week on: hidden for 7 days, then waiting again. |
+| `answered` | The user answered, and the answer has been filed: set by the agent that filed it, once it has. Until then the note stays `waiting`, and Helpers shows the answer as being filed. |
 | `dismissed` | The user doesn't want to be asked this. It is never asked again, as its title stays in the folder. |
 
 A note with no front matter, no `title`, no `helper` or a `state` not in this list can't be read: it isn't shown, and the page says how many couldn't be.
@@ -102,7 +102,17 @@ Serviced each March by Hollis Heating (0161 496 0000), since 2026.
 | `dismissed` in the front matter | When the user dismissed it, an ISO 8601 time. |
 | `## Answer` | The user's answer, as they gave it. |
 | `## Changes` | One `### ` heading per changed note, its path in backticks, then its text before and after, each in a fenced block (of more backticks than the text holds, when it holds some). A new note has no `Before:`. |
-| `## Couldn't change` | One list item per note that couldn't be changed: its path in backticks, then why. The answer stays kept. |
+| `## Couldn't change` | One list item per note that couldn't be changed: its path in backticks, then why. The answer stays kept: the note stays `waiting`, with its `## Answer`, and Helpers shows the why and offers to send the answer again. |
+| `put-back` in the front matter | When the answer's changes were put back from History, an ISO 8601 time. |
+| `## Put back` | One list item per note put back to its text before: its path in backticks. |
+| `## Couldn't put back` | One list item per note that wasn't put back: its path in backticks, then why, such as that it has changed since. |
+
+### What changes it
+
+- **Snooze and Dismiss** are Helpers' own writes, on the suggestion's note, at the version it read: `state: snoozed` with `until`, or `state: dismissed` with `dismissed`. A note changed since isn't written over: Helpers reads it again and shows it as it is now.
+- **Don't ask about this topic,** offered with Dismiss, adds one list item to the end of the "Don't ask about" note, after showing the user the line, the question by default, to change.
+- **Send** passes the answers waiting on the page, all in one message, to a chat beside Helpers. That chat's agent files each one: it changes only the notes the answer calls for, then records on the suggestion's note `state: answered`, `answered`, `## Answer` and `## Changes`, or, for a note it can't change, `## Couldn't change`. The answer is the user's approval: it asks no second question. The message names the `brain-check` skill, which an agent that lacks it says, telling the user to add it from Helpers' `examples/library/`.
+- **Put it back,** from History, passes a message to a chat beside Helpers, whose agent writes each changed note's text before back, but only over its text after, never over a change made since, then records `put-back`, `## Put back` and `## Couldn't put back`.
 
 ## `helpers/runs/<helper>.md`
 

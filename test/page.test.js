@@ -2,11 +2,15 @@
 // its packages and Chromium installed): it passes the app checks, and in the kit's fake host, which runs its page in
 // headless Chromium as the shell would, it shows the waiting suggestions most useful first and nothing else, says
 // plainly when no helper has run and when one ran and found nothing, and writes the empty "Don't ask about" note the
-// first time it is opened, never after. Made-up notes only. Without a checkout, or on a Node that can't run
+// first time it is opened, never after. And the user's actions: answers sent in one message to the chat beside it,
+// filed only once the agent records them, kept when the chat couldn't change a note or its turn failed or was stopped;
+// Snooze and Dismiss, with "Don't ask about this topic"; History, and Put it back on a note changed since; and writes
+// held for review, declined or in conflict said so (A9, A18). The tests play the chat's agent, writing its notes and
+// sending its events. Made-up notes only. Without a checkout, or on a Node that can't run
 // TypeScript (use Node 24), they are skipped. Run with `npm test`.
 
 const { test } = require("node:test");
-const { existsSync, readFileSync } = require("node:fs");
+const { existsSync, readFileSync, writeFileSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 const { pathToFileURL } = require("node:url");
 const H = require("../helpers.js");
@@ -24,9 +28,20 @@ const WHERE = { timeZone: "UTC", locale: "en-GB" };
 const DAY = H.today("UTC");
 const inDays = (n) => new Date(Date.parse(`${DAY}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
-function suggestion({ title, kind = "gap", state = "waiting", until, about, better = "Something would get better." }) {
-  const front = [`title: "${title}"`, "helper: brain-check", `kind: ${kind}`, `state: ${state}`, until && `until: ${until}`, about && `about: ${about}`, "made: 2026-12-20T05:00:00Z", "notes: [people/someone.md]"];
-  const body = `## Why\n\nWhy ${title}\n\n${better ? `## What would get better\n\n${better}\n` : ""}`;
+function suggestion({ title, kind = "gap", state = "waiting", until, about, better = "Something would get better.", replies, answered, after = "" }) {
+  const front = [
+    `title: "${title}"`,
+    "helper: brain-check",
+    `kind: ${kind}`,
+    `state: ${state}`,
+    until && `until: ${until}`,
+    about && `about: ${about}`,
+    "made: 2026-12-20T05:00:00Z",
+    answered && `answered: ${answered}`,
+    "notes: [people/someone.md]",
+    replies && `replies: ${JSON.stringify(replies)}`,
+  ];
+  const body = `## Why\n\nWhy ${title}\n\n${better ? `## What would get better\n\n${better}\n` : ""}${after}`;
   return `---\n${front.filter(Boolean).join("\n")}\n---\n# ${title}\n\n${body}`;
 }
 const runNote = (ran, asked, found) => `---\ntitle: "Brain Check"\nhelper: brain-check\nran: ${ran}\nasked: ${asked}\n---\n# Brain Check\n\n## Found\n\n${found}\n`;
@@ -54,7 +69,7 @@ test("fits the apps spec: every app check it can be given passes, none fails", {
   const { rows } = await runAppCheck({ app: APP });
   expect(fits(rows), JSON.stringify(rows, null, 2)).toBe(true);
   expect(rows.filter((row) => row.result === "fail" || row.result === "invalid").map((row) => row.id)).toEqual([]);
-  // It calls no connector, and no click writes: K7 and K8 have nothing to check.
+  // It calls no connector: K7 and K8 have nothing to check.
   expect(rows.filter((row) => row.result !== "pass").map((row) => row.id)).toEqual(["K7", "K8"]);
 });
 
@@ -204,5 +219,259 @@ test("the examples on a phone and a wide screen: no sideways scrolling, every wa
       expect(overflow, `${size.width} wide`).toBeLessThanOrEqual(0);
     }
     expect(writes(host)).toEqual([]);
+  });
+});
+
+// ---- Answering, Snooze, Dismiss and History.
+
+const card = (frame, question) => frame.locator("#suggestions > li", { hasText: question });
+const pastCard = (frame, question) => frame.locator("#history > li", { hasText: question });
+const noteFile = (host, path) => join(host.notes, `${path.replace(/\.md$/, "")}.md`);
+const noteNow = (host, path) => readFileSync(noteFile(host, path), "utf8");
+/** The chat's agent writing a note, as the brain would keep it. */
+const agentWrites = (host, path, content) => writeFileSync(noteFile(host, path), content);
+const finished = (id = "call-1") => ({ kind: "tool_call", toolCallId: id, title: "aioe-brain: brain_write", toolKind: "edit", status: "completed", app: null });
+
+const BOILER = "helpers/suggestions/boiler.md";
+const PORTO = "helpers/suggestions/porto.md";
+const MIRA = "helpers/suggestions/mira.md";
+const answering = () => ({
+  ...DONT_ASK,
+  "helpers/runs/brain-check.md": runNote("2026-12-20T05:04:00Z", 3, "Three things."),
+  [BOILER]: suggestion({ title: "Is the boiler service still due in February?", kind: "stale", replies: ["Yes, still February", "It moved"] }),
+  [PORTO]: suggestion({ title: "Which day is the Porto flight?", kind: "contradiction" }),
+  [MIRA]: suggestion({ title: "What does Mira like?" }),
+});
+const answeredNote = (title, answer, changes) =>
+  suggestion({ title, state: "answered", answered: new Date().toISOString(), after: `\n## Answer\n\n${answer}\n\n## Changes\n\n${changes}` });
+
+test("Send with several answers: a reply tapped and one typed go in one message; each is filed only once the agent records it", { skip, timeout: 60_000 }, async () => {
+  const { startFakeHost, expect, poll } = await kit();
+  await closing(await startFakeHost({ app: APP, record: true, notes: answering() }), async (host) => {
+    const frame = host.frame;
+    await poll(() => questions(frame), { timeout: 10_000 }).toHaveLength(3);
+    expect(await frame.locator("#send-bar").isVisible()).toBe(false);
+
+    await card(frame, "boiler").getByRole("button", { name: "It moved" }).click();
+    expect(await card(frame, "boiler").locator("textarea").inputValue()).toBe("It moved");
+    await card(frame, "boiler").locator("textarea").fill("It moved to March, with Hollis Heating.");
+    await card(frame, "Porto").locator("textarea").fill("The 15th.");
+    await poll(() => frame.locator("#send-count").innerText()).toBe("2 answers ready to send.");
+    // Nothing is sent, or written, until Send.
+    expect(host.record.posts).toEqual([]);
+    expect(writes(host)).toEqual([]);
+
+    await frame.getByRole("button", { name: "Send 2 answers" }).click();
+    await poll(() => host.record.posts.length).toBe(1);
+    const [sent] = host.record.posts;
+    // No chat was beside it, so the host started one, and the message went there.
+    expect(host.record.started).toHaveLength(1);
+    expect(sent.chat).toBe(host.record.started[0].chat);
+    expect(sent.text).toBe(
+      H.answersMessage([
+        { path: "helpers/suggestions/porto", question: "Which day is the Porto flight?", answer: "The 15th." },
+        { path: "helpers/suggestions/boiler", question: "Is the boiler service still due in February?", answer: "It moved to March, with Hollis Heating." },
+      ]),
+    );
+    // The app writes nothing itself: the chat's agent does.
+    expect(writes(host)).toEqual([]);
+    await poll(() => frame.locator("#suggestions .filing").count()).toBe(2);
+    expect(await card(frame, "Porto").locator(".filing").innerText()).toBe("Being filed: The 15th.");
+    expect(await card(frame, "Porto").locator("textarea").count()).toBe(0);
+    expect(await frame.locator("#send-count").isVisible()).toBe(false);
+
+    // The agent changes a note and records the boiler answer; a finished tool call has the page read it again.
+    agentWrites(host, BOILER, answeredNote("Is the boiler service still due in February?", "It moved to March, with Hollis Heating.", "### `home/boiler.md`\n\nBefore:\n\n```markdown\nServiced each February.\n```\n\nAfter:\n\n```markdown\nServiced each March by Hollis Heating.\n```\n"));
+    await host.sendChatEvent(finished());
+    await poll(() => questions(frame)).toEqual(["Which day is the Porto flight?", "What does Mira like?"]);
+    expect(await card(frame, "Porto").locator(".filing").count()).toBe(1);
+
+    // The turn ends with Porto's not yet recorded: still being filed, never shown as answered.
+    await host.sendChatEvent({ kind: "turn_ended", stopReason: "end_turn" });
+    await poll(() => host.brainCalls().filter((call) => call.tool === "list").length).toBeGreaterThanOrEqual(3);
+    await poll(() => card(frame, "Porto").locator(".filing").count()).toBe(1);
+
+    await frame.getByRole("button", { name: "History" }).click();
+    const past = pastCard(frame, "boiler");
+    await poll(() => past.count()).toBe(1);
+    expect(await past.locator(".given").innerText()).toBe("Your answer: It moved to March, with Hollis Heating.");
+    expect(await past.locator(".before pre").innerText()).toBe("Serviced each February.");
+    expect(await past.locator(".after pre").innerText()).toBe("Serviced each March by Hollis Heating.");
+    expect(await past.locator(".tag").first().innerText()).toMatch(/^Answered (this morning|this afternoon|this evening) at/);
+    expect(await frame.locator("#history > li").count()).toBe(1);
+  });
+});
+
+test("a persona that can't write: the agent says why on the suggestion's note; it stays waiting, the answer kept, the why shown", { skip, timeout: 60_000 }, async () => {
+  const { startFakeHost, expect, poll } = await kit();
+  await closing(await startFakeHost({ app: APP, record: true, notes: answering() }), async (host) => {
+    const frame = host.frame;
+    await poll(() => questions(frame), { timeout: 10_000 }).toHaveLength(3);
+    await card(frame, "Mira").locator("textarea").fill("Gardening books.");
+    await frame.getByRole("button", { name: "Send" }).click();
+    await poll(() => card(frame, "Mira").locator(".filing").count()).toBe(1);
+
+    const why = "`people/mira.md`: this chat's persona can't write in `people`, so Mira's note doesn't say it yet.";
+    agentWrites(host, MIRA, suggestion({ title: "What does Mira like?", after: `\n## Answer\n\nGardening books.\n\n## Couldn't change\n\n- ${why}\n` }));
+    await host.sendChatEvent(finished());
+    await host.sendChatEvent({ kind: "turn_ended", stopReason: "end_turn" });
+    await poll(() => card(frame, "Mira").locator(".couldnt li").allInnerTexts()).toEqual([why]);
+    expect(await card(frame, "Mira").locator(".filing").count()).toBe(0);
+    expect(await card(frame, "Mira").locator("textarea").inputValue()).toBe("Gardening books.");
+    expect(await frame.locator("#send-count").innerText()).toBe("1 answer ready to send.");
+    expect(await questions(frame)).toContain("What does Mira like?");
+    // Sent again, it goes as it was kept.
+    await frame.getByRole("button", { name: "Send" }).click();
+    await poll(() => host.record.posts.length).toBe(2);
+    expect(host.record.posts[1].text).toContain("My answer: Gardening books.");
+  });
+});
+
+test("a stopped turn, or a failed one, leaves the answer kept and able to be sent again", { skip, timeout: 60_000 }, async () => {
+  const { startFakeHost, expect, poll } = await kit();
+  await closing(await startFakeHost({ app: APP, record: true, notes: answering() }), async (host) => {
+    const frame = host.frame;
+    await poll(() => questions(frame), { timeout: 10_000 }).toHaveLength(3);
+    await card(frame, "Porto").locator("textarea").fill("The 15th.");
+    await frame.getByRole("button", { name: "Send" }).click();
+    await poll(() => card(frame, "Porto").locator(".filing").count()).toBe(1);
+
+    await host.sendChatEvent({ kind: "turn_ended", stopReason: "cancelled" });
+    await poll(() => card(frame, "Porto").locator(".said").innerText()).toBe("The chat was stopped before your answer was filed. It's kept: send it again.");
+    expect(await card(frame, "Porto").locator("textarea").inputValue()).toBe("The 15th.");
+    expect(await card(frame, "Porto").locator(".filing").count()).toBe(0);
+
+    await frame.getByRole("button", { name: "Send" }).click();
+    await poll(() => card(frame, "Porto").locator(".filing").count()).toBe(1);
+    await host.sendChatEvent({ kind: "turn_failed", reason: "the harness died" });
+    await poll(() => card(frame, "Porto").locator(".said").innerText()).toBe("The chat's turn failed before your answer was filed. It's kept: send it again.");
+    expect(await card(frame, "Porto").locator("textarea").inputValue()).toBe("The 15th.");
+    expect(host.record.posts).toHaveLength(2);
+    expect(noteNow(host, PORTO)).toBe(answering()[PORTO]);
+  });
+});
+
+test("Snooze: written on the suggestion's note at the version read, hidden for a week", { skip, timeout: 60_000 }, async () => {
+  const { startFakeHost, expect, poll } = await kit();
+  await closing(await startFakeHost({ app: APP, record: true, notes: answering() }), async (host) => {
+    const frame = host.frame;
+    await poll(() => questions(frame), { timeout: 10_000 }).toHaveLength(3);
+    await card(frame, "Mira").getByRole("button", { name: "Snooze a week" }).click();
+    await poll(() => questions(frame)).toEqual(["Which day is the Porto flight?", "Is the boiler service still due in February?"]);
+    const [write] = writes(host);
+    expect(write.arguments).toMatchObject({ path: MIRA.replace(/\.md$/, ""), intent: "replace" });
+    expect(host.record.conflicts).toEqual([]);
+    const snoozedNote = H.suggestionFrom(MIRA, noteNow(host, MIRA));
+    expect(snoozedNote).toMatchObject({ state: "snoozed", until: inDays(7), better: "Something would get better." });
+    expect(H.isWaiting(snoozedNote, inDays(6))).toBe(false);
+    expect(H.isWaiting(snoozedNote, inDays(7))).toBe(true);
+  });
+});
+
+test("Dismiss: never asked again, and 'Don't ask about this topic' shows its line first, for the user to change", { skip, timeout: 60_000 }, async () => {
+  const { startFakeHost, expect, poll } = await kit();
+  await closing(await startFakeHost({ app: APP, record: true, notes: answering() }), async (host) => {
+    const frame = host.frame;
+    await poll(() => questions(frame), { timeout: 10_000 }).toHaveLength(3);
+    // Dismissed alone: only its note written.
+    await card(frame, "Mira").getByRole("button", { name: "Dismiss" }).click();
+    expect(await card(frame, "Mira").locator(".topic-line").count()).toBe(0);
+    await card(frame, "Mira").getByRole("button", { name: "Dismiss" }).click();
+    await poll(() => questions(frame)).toHaveLength(2);
+    expect(H.suggestionFrom(MIRA, noteNow(host, MIRA)).state).toBe("dismissed");
+    expect(writes(host).map((call) => call.arguments.path)).toEqual([MIRA.replace(/\.md$/, "")]);
+
+    // With the topic: its line shown, changed, then added to the list.
+    await card(frame, "boiler").getByRole("button", { name: "Dismiss" }).click();
+    await card(frame, "boiler").getByLabel("Don't ask about this topic either").check();
+    const line = card(frame, "boiler").locator(".topic-line");
+    expect(await line.inputValue()).toBe("Is the boiler service still due in February");
+    await line.fill("the boiler");
+    await card(frame, "boiler").getByRole("button", { name: "Dismiss" }).click();
+    await poll(() => questions(frame)).toEqual(["Which day is the Porto flight?"]);
+    await poll(() => H.dontAskFrom(noteNow(host, H.DONT_ASK_PATH))).toEqual(["the boiler"]);
+    expect(H.suggestionFrom(BOILER, noteNow(host, BOILER)).state).toBe("dismissed");
+
+    // Cancel leaves it as it was.
+    await card(frame, "Porto").getByRole("button", { name: "Dismiss" }).click();
+    await card(frame, "Porto").getByRole("button", { name: "Cancel" }).click();
+    expect(await card(frame, "Porto").getByRole("button", { name: "Snooze a week" }).count()).toBe(1);
+    expect(await questions(frame)).toContain("Which day is the Porto flight?");
+
+    // Both are in History, newest first.
+    await frame.getByRole("button", { name: "History" }).click();
+    await poll(() => frame.locator("#history .question").allInnerTexts()).toEqual(["Is the boiler service still due in February?", "What does Mira like?"]);
+    expect(await pastCard(frame, "boiler").locator(".said").innerText()).toBe(`Added "the boiler" to your "Don't ask about" list.`);
+  });
+});
+
+test("writes held for review, declined or in conflict are said so near the suggestion, never as done (A9, A18)", { skip, timeout: 60_000 }, async () => {
+  const { startFakeHost, expect, poll } = await kit();
+  for (const outcome of ["staged", "declined"]) {
+    await closing(await startFakeHost({ app: APP, record: true, notes: answering(), brainScript: { rules: [{ tool: "write", do: "outcome", outcome }] } }), async (host) => {
+      const frame = host.frame;
+      await poll(() => questions(frame), { timeout: 10_000 }).toHaveLength(3);
+      await card(frame, "Mira").getByRole("button", { name: "Snooze a week" }).click();
+      const said = outcome === "staged" ? /^Snoozed, but your brain is holding the change for review: .*\. It isn't kept yet\.$/ : /^Your brain declined it: .*, so it isn't snoozed\.$/;
+      await poll(() => card(frame, "Mira").locator(".said").innerText()).toMatch(said);
+      expect(await questions(frame)).toHaveLength(3);
+    });
+  }
+  await closing(await startFakeHost({ app: APP, record: true, notes: answering() }), async (host) => {
+    const frame = host.frame;
+    await poll(() => questions(frame), { timeout: 10_000 }).toHaveLength(3);
+    // The note changes after the page read it: the snooze isn't written over it, and the page shows it as it is now.
+    agentWrites(host, MIRA, suggestion({ title: "What does Mira like?", better: "She'd get a present she likes." }));
+    await card(frame, "Mira").getByRole("button", { name: "Snooze a week" }).click();
+    await poll(() => card(frame, "Mira").locator(".said").innerText()).toBe("This suggestion changed since Helpers read it, so it isn't snoozed. Here it is as it is now: try again if you still want to.");
+    expect(host.record.conflicts).toHaveLength(1);
+    await poll(() => card(frame, "Mira").locator(".better").innerText()).toBe("What would get better: She'd get a present she likes.");
+    expect(H.suggestionFrom(MIRA, noteNow(host, MIRA)).state).toBe("waiting");
+    // Tried again, at the version now, it's kept.
+    await card(frame, "Mira").getByRole("button", { name: "Snooze a week" }).click();
+    await poll(() => questions(frame)).toHaveLength(2);
+  });
+});
+
+test("History: Put it back goes through the chat; a note changed since isn't written over, and the page says so", { skip, timeout: 60_000 }, async () => {
+  const { startFakeHost, expect, poll } = await kit();
+  const DENTIST = "helpers/suggestions/dentist.md";
+  const notes = {
+    ...DONT_ASK,
+    [DENTIST]: answeredNote("Who is the new dentist?", "Bramble Lane Dental.", "### `health/dentist.md`\n\nBefore:\n\n```\nRiverside Dental.\n```\n\nAfter:\n\n```\nBramble Lane Dental.\n```\n"),
+  };
+  await closing(await startFakeHost({ app: APP, record: true, notes }), async (host) => {
+    const frame = host.frame;
+    await frame.getByRole("button", { name: "History" }).click();
+    const past = pastCard(frame, "dentist");
+    await poll(() => past.count(), { timeout: 10_000 }).toBe(1);
+    await past.getByRole("button", { name: "Put it back" }).click();
+    await poll(() => host.record.posts.length).toBe(1);
+    const read = H.suggestionFrom(DENTIST.replace(/\.md$/, ""), notes[DENTIST]);
+    expect(host.record.posts[0].text).toBe(H.putBackMessage(read));
+    expect(host.record.posts[0].text).toContain("If it has changed since, don't write over it");
+    await poll(() => past.locator(".filing").innerText()).toBe("Being put back…");
+    expect(writes(host)).toEqual([]);
+
+    // The dentist note was changed since: the agent leaves it, and says so.
+    const why = "`health/dentist.md`: it has changed since, so it was left as it is.";
+    agentWrites(host, DENTIST, `${notes[DENTIST].replace("state: answered", "state: answered\nput-back: 2026-12-29T10:00:00Z")}\n## Couldn't put back\n\n- ${why}\n`);
+    await host.sendChatEvent({ kind: "turn_ended", stopReason: "end_turn" });
+    await poll(() => past.locator(".couldnt-put-back li").allInnerTexts()).toEqual([why]);
+    expect(await past.locator(".filing").count()).toBe(0);
+    expect(await past.getByRole("button", { name: "Put it back" }).count()).toBe(0);
+    expect(await past.locator(".tag.put-back").innerText()).toBe("Put back");
+  });
+});
+
+test("without post granted, Send can't be pressed, and says why", { skip, timeout: 60_000 }, async () => {
+  const { startFakeHost, expect, poll } = await kit();
+  await closing(await startFakeHost({ app: APP, record: true, notes: answering(), chatAbilities: ["events"] }), async (host) => {
+    const frame = host.frame;
+    await poll(() => questions(frame), { timeout: 10_000 }).toHaveLength(3);
+    await card(frame, "Mira").locator("textarea").fill("Books.");
+    await poll(() => frame.locator("#send-note").innerText()).toContain("wasn't granted sending to its chats");
+    expect(await frame.locator("#send").isDisabled()).toBe(true);
+    expect(host.record.posts).toEqual([]);
   });
 });

@@ -1,5 +1,6 @@
 // Tests for helpers.js: reading the suggestion notes, the run records and the "Don't ask about" note as DATA.md lays
-// them out, which suggestions show and in what order, and what the page says when none do. Made-up notes only.
+// them out, which suggestions show and in what order, and what the page says when none do; History, the notes Snooze
+// and Dismiss write, the "Don't ask about" line, and the messages Send and Put it back pass to the chat. Made-up notes only.
 // Run with `npm test` (Node 22 or later, nothing to install).
 
 const { test } = require("node:test");
@@ -36,6 +37,14 @@ test("a suggestion note: every part read, as DATA.md's example lays it out", () 
     better: "You'd be reminded in time to let the engineer in, and the boiler note would say who to call now.",
     notes: ["home/boiler.md", "home/landlord.md"],
     replies: ["Yes, still February", "It moved", "No service this year"],
+    answer: "",
+    answeredAt: null,
+    dismissedAt: null,
+    changes: [],
+    couldntChange: [],
+    putBackAt: null,
+    putBack: [],
+    couldntPutBack: [],
   });
 });
 
@@ -201,4 +210,123 @@ test("the examples are read as they mean: every note readable, the waiting ones 
   const run = H.runFrom("helpers/runs/brain-check.md", readFileSync(join(__dirname, "..", "examples", "helpers", "runs", "brain-check.md"), "utf8"));
   assert.equal(run.asked, 2);
   assert.notEqual(run.ran, null);
+});
+
+test("after it is answered: the answer, each change before and after (a heading in a fence isn't one), couldn't change", () => {
+  const body = [
+    "## Why", "", "W.", "", "## What would get better", "", "B.", "",
+    "## Answer", "", "It moved to March.", "",
+    "## Changes", "",
+    "### `home/boiler.md`", "", "Before:", "", "````markdown", "# Boiler", "", "## Service", "", "```", "February", "```", "````", "",
+    "After:", "", "```markdown", "# Boiler", "", "## Service", "", "March", "```", "",
+    "### `home/new.md`", "", "After:", "", "```", "New.", "```", "",
+    "## Couldn't change", "", "- `home/landlord.md`: the chat can't write in `home`.", "",
+    "## Put back", "", "- `home/boiler.md`", "",
+    "## Couldn't put back", "", "- `home/new.md`: it was new.", "",
+  ].join("\n");
+  const s = read({ title: "Q?", state: "answered", answered: "2026-12-29T09:00:00Z", "put-back": "2026-12-30T10:00:00Z" }, body);
+  assert.equal(s.answer, "It moved to March.");
+  assert.equal(s.answeredAt, Date.parse("2026-12-29T09:00:00Z"));
+  assert.equal(s.putBackAt, Date.parse("2026-12-30T10:00:00Z"));
+  assert.deepEqual(s.changes, [
+    { path: "home/boiler.md", before: "# Boiler\n\n## Service\n\n```\nFebruary\n```", after: "# Boiler\n\n## Service\n\nMarch" },
+    { path: "home/new.md", before: null, after: "New." },
+  ]);
+  assert.deepEqual(s.couldntChange, ["`home/landlord.md`: the chat can't write in `home`."]);
+  assert.deepEqual(s.putBack, ["home/boiler.md"]);
+  assert.deepEqual(s.couldntPutBack, ["`home/new.md`: it was new."]);
+  // The sections before it are read as before, the fence's headings not taken for the note's.
+  assert.equal(s.better, "B.");
+  assert.equal(H.sections(body)["service"], undefined);
+});
+
+test("setting front-matter fields keeps every other line, takes a list's lines with its key, and adds new ones at the end", () => {
+  const note = '---\ntitle: "Q?"\nstate: waiting\nnotes:\n  - a/one.md\n  - a/two.md\nmine: kept\n---\n# Q?\n\n## Why\n\nW.\n';
+  assert.equal(H.setFields(note, { state: "snoozed", until: "2027-01-05" }), '---\ntitle: "Q?"\nstate: snoozed\nnotes:\n  - a/one.md\n  - a/two.md\nmine: kept\nuntil: 2027-01-05\n---\n# Q?\n\n## Why\n\nW.\n');
+  assert.equal(H.setFields(note, { notes: null, state: "a: b" }), '---\ntitle: "Q?"\nstate: "a: b"\nmine: kept\n---\n# Q?\n\n## Why\n\nW.\n');
+  assert.equal(H.setFields("No front matter.\n", { state: "dismissed" }), "---\nstate: dismissed\n---\nNo front matter.\n");
+  // What it writes reads back as it was meant.
+  assert.equal(H.parseNote(H.setFields(note, { state: "yes", odd: "it's \"quoted\"" })).fields.odd, 'it\'s "quoted"');
+  assert.equal(H.parseNote(H.setFields(note, { state: "yes" })).fields.state, "yes");
+});
+
+test("Snooze: hidden for 7 days, then waiting again; Dismiss: never asked again", () => {
+  const note = suggestionNote({ title: '"Snooze me?"' });
+  const later = H.snoozed(note, DAY);
+  const s = H.suggestionFrom("helpers/suggestions/s.md", later);
+  assert.equal(s.state, "snoozed");
+  assert.equal(s.until, "2027-01-05");
+  for (let n = 0; n < 7; n++) assert.equal(H.isWaiting(s, H.addDays(DAY, n)), false, `day ${n}`);
+  assert.equal(H.isWaiting(s, H.addDays(DAY, 7)), true);
+  assert.equal(H.addDays("2027-02-27", 2), "2027-03-01");
+
+  const gone = H.suggestionFrom("helpers/suggestions/s.md", H.dismissed(later, new Date("2026-12-29T10:11:12.345Z")));
+  assert.equal(gone.state, "dismissed");
+  assert.equal(gone.until, null);
+  assert.equal(gone.dismissedAt, Date.parse("2026-12-29T10:11:12Z"));
+  assert.equal(gone.better, "Something would.");
+  assert.equal(H.isWaiting(gone, "2030-01-01"), false);
+});
+
+test("Don't ask about this topic: the question as the line, which the user may change, added to the list's end", () => {
+  assert.equal(H.topicFrom("Has the deposit for the old flat come back?"), "Has the deposit for the old flat come back");
+  assert.equal(H.topicLine("  - my   old flat \n"), "my old flat");
+  const first = H.withTopic(H.DONT_ASK_NOTE, "my old flat");
+  assert.deepEqual(H.dontAskFrom(first), ["my old flat"]);
+  assert.ok(first.startsWith(H.DONT_ASK_NOTE));
+  const second = H.withTopic(first, "the allotment");
+  assert.deepEqual(H.dontAskFrom(second), ["my old flat", "the allotment"]);
+  assert.ok(second.startsWith(first.trimEnd()));
+  assert.deepEqual(H.dontAskFrom(H.withTopic(null, "work")), ["work"]);
+});
+
+test("Send's message: every answer, the skill named, the answers as approval, and what to record, or why not", () => {
+  const text = H.answersMessage([
+    { path: "helpers/suggestions/a.md", question: "Is the boiler service still due in February?", answer: "It moved to March." },
+    { path: "helpers/suggestions/b.md", question: "Which day is the Porto flight?", answer: "The 15th.\nIn the evening." },
+  ]);
+  for (const part of [
+    "brain-check skill",
+    "If you don't have it, say so",
+    "examples/library/skills/brain-check/",
+    "without asking me again",
+    "Change only what each answer calls for",
+    '1. "Is the boiler service still due in February?" (`helpers/suggestions/a.md`)\n   My answer: It moved to March.',
+    '2. "Which day is the Porto flight?" (`helpers/suggestions/b.md`)\n   My answer: The 15th.\n   In the evening.',
+    "`state: answered`",
+    "`## Changes`",
+    "before and after",
+    "`## Couldn't change`",
+    "leave that suggestion's `state: waiting`",
+    "You can always write in `helpers`",
+  ]) assert.ok(text.includes(part), part);
+  assert.ok(H.answersMessage([{ path: "p", question: "Q?", answer: "A" }]).startsWith("My answer to Helpers' question"));
+});
+
+test("Put it back's message: each changed note, never over a change since, and what to record", () => {
+  const s = H.suggestionFrom("helpers/suggestions/d.md", suggestionNote({ title: '"Who is the new dentist?"', state: "answered" }, "## Changes\n\n### `health/dentist.md`\n\nBefore:\n\n```\nOld.\n```\n\nAfter:\n\n```\nNew.\n```\n\n### `health/new.md`\n\nAfter:\n\n```\nN.\n```\n"));
+  const text = H.putBackMessage(s);
+  for (const part of [
+    '"Who is the new dentist?"',
+    "brain-check skill",
+    "`helpers/suggestions/d.md`",
+    "- `health/dentist.md`\n- `health/new.md` (it was new)",
+    "still holds exactly its text after",
+    "If it has changed since, don't write over it",
+    "`put-back`",
+    "`## Put back`",
+    "`## Couldn't put back`",
+  ]) assert.ok(text.includes(part), part);
+});
+
+test("History: answered and dismissed, newest decided first; waiting and snoozed aren't there", () => {
+  const notes = [
+    read({ title: "Waiting?" }),
+    read({ title: "Snoozed?", state: "snoozed", until: "2027-01-05" }),
+    read({ title: "Answered first?", state: "answered", answered: "2026-12-20T09:00:00Z" }),
+    read({ title: "Dismissed later?", state: "dismissed", dismissed: "2026-12-22T09:00:00Z" }),
+    read({ title: "Answered last?", state: "answered", answered: "2026-12-28T09:00:00Z" }),
+    read({ title: "Answered when?", state: "answered", made: "2026-12-21T05:00:00Z" }),
+  ];
+  assert.deepEqual(H.historyShown(notes).map((s) => s.question), ["Answered last?", "Dismissed later?", "Answered when?", "Answered first?"]);
 });

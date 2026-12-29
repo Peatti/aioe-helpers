@@ -1,11 +1,16 @@
-// Helpers: the home for the AIOE's helpers, which look after it and suggest what could be better. Two pages: the
-// Suggestions waiting on the user, most useful first, and the Helpers, each with what it does and its last run. The
-// notes are in the `helpers` branch, laid out as DATA.md says; helpers.js reads them. The first time it is opened it
-// writes the empty "Don't ask about" note, so the brain holds the `helpers` branch before a helper's first run.
+// Helpers: the home for the AIOE's helpers, which look after it and suggest what could be better. Three pages: the
+// Suggestions waiting on the user, most useful first, to answer, snooze or dismiss; History, what was decided, with
+// each changed note's old and new text and Put it back; and the Helpers, each with what it does and its last run. The
+// notes are in the `helpers` branch, laid out as DATA.md says; helpers.js reads them, and writes the messages to the
+// chat. The first time it is opened it writes the empty "Don't ask about" note, so the brain holds the `helpers` branch
+// before a helper's first run.
 // It speaks the host protocol of the apps spec 0.7: ui/initialize first, ui/notifications/initialized once answered,
-// then aioe/brain.*. Its chat abilities (`events` and `post`) are for answering, which comes later: this page only shows.
+// then aioe/brain.*. Snooze and Dismiss write the suggestion's note itself. Send and Put it back go through a chat
+// beside the app (`post`, ui/message), whose agent changes the notes, as the app can write only in `helpers`; and the
+// app is told the chat's events (`events`), reading its notes again as the agent works, and taking a failed or stopped
+// turn as the answer not filed.
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 const {
   BRANCH,
   SUGGESTIONS_PATH,
@@ -19,6 +24,14 @@ const {
   suggestionFrom,
   comingUp,
   shownSuggestions,
+  historyShown,
+  snoozed,
+  dismissed,
+  topicFrom,
+  topicLine,
+  withTopic,
+  answersMessage,
+  putBackMessage,
   runFrom,
   emptyWords,
   foundWords,
@@ -41,7 +54,7 @@ function notify(method, params) {
   window.parent.postMessage({ jsonrpc: "2.0", method, params }, "*");
 }
 
-/** A failed call: its JSON-RPC error, with the brain's code from `data` when there is one. */
+/** A failed call: its JSON-RPC error, with the brain's or host's code from `data` when there is one. */
 class CallError extends Error {
   constructor(error) {
     super(error?.message ?? "unknown error");
@@ -65,6 +78,8 @@ window.addEventListener("message", (event) => {
     return;
   }
   if (message.method === "ui/notifications/host-context-changed") applyContext(message.params ?? {});
+  if (message.method === "aioe/notifications/chat-shown") state.chat = typeof message.params?.chat === "string" ? message.params.chat : null;
+  if (message.method === "aioe/notifications/chat-event") chatEvent(message.params?.event);
 });
 
 // ---- State.
@@ -73,9 +88,14 @@ const state = {
   context: { timeZone: undefined, locale: undefined },
   /** The branches the host lets Helpers write now. */
   branches: [],
+  /** Which chat abilities it has now: `events` and `post` are the ones it asks for. */
+  abilities: { events: false, post: false },
+  /** The chat beside it, if any, as the last `chat-shown` said. */
+  chat: null,
   page: "suggestions",
+  /** Until the first load is done; later loads leave the page as it is until they are. */
   loading: true,
-  /** Every suggestion note read, as helpers.js gives it; `unread` counts those that couldn't be. */
+  /** Every suggestion note read, as helpers.js gives it, with its `version`; `unread` counts those that couldn't be. */
   suggestions: [],
   unread: 0,
   /** Every helper's run record. */
@@ -87,6 +107,22 @@ const state = {
   dontAskMessage: null,
   /** Whether this open has written the "Don't ask about" note, whatever the brain answered. */
   dontAskWritten: false,
+  /** The answers waiting on the page for Send, by suggestion path: typed, or a ready-made reply tapped. */
+  drafts: new Map(),
+  /**
+   * What has been passed to the chat and not yet recorded, by suggestion path: `{ kind: "answer" | "put-back", answer,
+   * chat, was }`, where `was` is what the note said of it when it went, so the agent's word can be told from it.
+   */
+  filing: new Map(),
+  /** What to say near a suggestion about what the user last did to it, by path: `{ text, kind }`. */
+  said: new Map(),
+  /** The suggestion whose Dismiss is open, and its "Don't ask about this topic" choice and line. */
+  dismissing: null,
+  /** Whether Send is waiting on the host, and what to say about the last one. */
+  sending: false,
+  sendMessage: null,
+  /** Paths with a write of the user's on its way to the brain, so a second tap doesn't send another. */
+  busy: new Set(),
 };
 const $ = (id) => document.getElementById(id);
 const where = () => state.context;
@@ -130,6 +166,25 @@ function describeOutcome(outcome) {
   return `Your brain answered "${outcome.outcome}" to the new "Don't ask about" note, which Helpers doesn't know, so it can't say whether it was kept.`;
 }
 
+/**
+ * What to say of a write of the user's (`what`, such as "Snoozed"), from the brain's outcome: `null` when it was kept,
+ * else words saying it wasn't, or might not be (A9).
+ */
+function writeWords(outcome, what) {
+  if (outcome?.outcome === "created" || outcome?.outcome === "updated") return null;
+  const reason = outcome?.reason ? `: ${outcome.reason}` : "";
+  if (outcome?.outcome === "staged") return `${what}, but your brain is holding the change for review${reason}. It isn't kept yet.`;
+  if (outcome?.outcome === "declined") return `Your brain declined it${reason}, so it isn't ${what.toLowerCase()}.`;
+  return `Your brain gave no answer Helpers knows, so it can't say whether it was ${what.toLowerCase()}.`;
+}
+
+/** What to say for a message to the chat that the host refused. */
+function postProblem(error, what) {
+  if (error.code === "busy") return `The chat beside Helpers is in the middle of a turn, so ${what} wasn't sent. It's kept: send it again once the turn is done.`;
+  if (error.code === "unavailable") return `Helpers couldn't start a chat to send ${what} to just now. It's kept: try again.`;
+  return `Couldn't send ${what} to the chat (${error.code}): ${error.message}. It's kept: try again.`;
+}
+
 // ---- The screen.
 
 function note(id, text, kind = "info") {
@@ -139,21 +194,50 @@ function note(id, text, kind = "info") {
   node.hidden = !text;
 }
 
+const PAGES = ["suggestions", "history", "helpers"];
+
+/**
+ * Draws every page from the state. The text being typed keeps its focus and place: each field has a `data-key`, and
+ * the one focused is focused again after.
+ */
 function render() {
-  for (const page of ["suggestions", "helpers"]) {
+  const active = document.activeElement;
+  const key = active?.dataset?.key;
+  const selection = key && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
+  for (const page of PAGES) {
     $(`${page}-page`).hidden = state.page !== page;
     $(`tab-${page}`).setAttribute("aria-pressed", String(state.page === page));
   }
   const status = state.loading ? "Reading your helpers' notes…" : state.dontAskMessage;
   note("status", status, state.dontAskMessage && !state.loading ? "warn" : "info");
   renderSuggestions();
+  renderHistory();
   renderHelpers();
+  if (key) {
+    const again = document.querySelector(`[data-key="${CSS.escape(key)}"]`);
+    if (again && again !== document.activeElement) {
+      again.focus();
+      if (selection && typeof again.selectionStart === "number") again.setSelectionRange(...selection);
+    }
+  }
+}
+
+/** The answer waiting for Send on a suggestion: typed or tapped on the page, or else the one its note keeps. */
+function draftOf(suggestion) {
+  return state.drafts.has(suggestion.path) ? state.drafts.get(suggestion.path) : suggestion.answer;
+}
+
+/** The waiting suggestions with an answer ready to send, in the page's order. */
+function readyToSend(shown) {
+  return shown.filter((s) => !state.filing.has(s.path) && draftOf(s).trim() !== "");
 }
 
 function renderSuggestions() {
   const list = $("suggestions");
   list.replaceChildren();
   $("empty").hidden = true;
+  $("send-bar").hidden = true;
+  note("send-note", "");
   if (state.loading) return note("suggestions-note", "");
   if (state.suggestionsProblem) return note("suggestions-note", state.suggestionsProblem, "warn");
   const day = today(state.context.timeZone);
@@ -163,6 +247,7 @@ function renderSuggestions() {
     state.unread ? `${state.unread} suggestion ${state.unread === 1 ? "note" : "notes"} couldn't be read, so ${state.unread === 1 ? "it isn't" : "they aren't"} shown.` : "",
     "warn",
   );
+  renderSendBar(shown);
   if (!shown.length) {
     // Notes that couldn't be read may be waiting on the user: no good news then, only the warning above.
     if (state.unread) return;
@@ -176,6 +261,25 @@ function renderSuggestions() {
   for (const suggestion of shown) list.append(suggestionItem(suggestion, day));
 }
 
+function renderSendBar(shown) {
+  const ready = readyToSend(shown);
+  const bar = $("send-bar");
+  bar.hidden = ready.length === 0 && !state.sendMessage;
+  $("send-count").textContent = ready.length ? `${ready.length} ${ready.length === 1 ? "answer" : "answers"} ready to send.` : "";
+  $("send").hidden = ready.length === 0;
+  $("send").disabled = state.sending || !state.abilities.post;
+  $("send").textContent = state.sending ? "Sending…" : ready.length > 1 ? `Send ${ready.length} answers` : "Send";
+  if (!state.abilities.post && ready.length) {
+    note("send-note", "Helpers wasn't granted sending to its chats, so answers can't be sent. You can grant it on the Apps page.", "warn");
+  } else note("send-note", state.sendMessage?.text ?? "", state.sendMessage?.kind ?? "info");
+}
+
+/** What was said about what the user did to a suggestion, near it. */
+function saidAbout(path) {
+  const said = state.said.get(path);
+  return said ? element("p", { className: `said note ${said.kind}`, role: "status", textContent: said.text }) : null;
+}
+
 function suggestionItem(suggestion, day) {
   const helper = helperOf(suggestion.helper);
   const tags = [kindWords(suggestion.helper, suggestion.kind), helper.name].filter(Boolean);
@@ -184,6 +288,7 @@ function suggestionItem(suggestion, day) {
     head.append(element("span", { className: "tag soon", textContent: suggestion.about === day ? "Today" : `Coming up ${dayWords(suggestion.about, where())}` }));
   }
   const item = element("li", { className: `card suggestion kind-${suggestion.kind || "other"}` }, head, element("h2", { className: "question", textContent: suggestion.question }));
+  item.dataset.path = suggestion.path;
   if (suggestion.why) item.append(element("p", { className: "why" }, element("b", { textContent: "Why: " }), suggestion.why));
   item.append(element("p", { className: "better" }, element("b", { textContent: "What would get better: " }), suggestion.better));
   if (suggestion.notes.length) {
@@ -196,6 +301,173 @@ function suggestionItem(suggestion, day) {
       ),
     );
   }
+  // The agent's word on an answer it couldn't file in full: the answer stays kept, to send again.
+  if (suggestion.couldntChange.length) {
+    item.append(
+      element(
+        "div",
+        { className: "couldnt warn-box" },
+        element("p", { textContent: "Your answer is kept, but the chat couldn't change everything it called for:" }),
+        element("ul", {}, ...suggestion.couldntChange.map((text) => element("li", { textContent: text }))),
+      ),
+    );
+  }
+  const said = saidAbout(suggestion.path);
+  const filing = state.filing.get(suggestion.path);
+  if (filing) {
+    item.append(element("p", { className: "filing", role: "status" }, element("b", { textContent: "Being filed: " }), filing.answer));
+    if (said) item.append(said);
+    return item;
+  }
+  item.append(answerBox(suggestion));
+  if (state.dismissing?.path === suggestion.path) item.append(dismissBox(suggestion));
+  else item.append(actions(suggestion));
+  if (said) item.append(said);
+  return item;
+}
+
+/** Where the user answers: a ready-made reply to tap, or their own words. */
+function answerBox(suggestion) {
+  const path = suggestion.path;
+  const draft = draftOf(suggestion);
+  const box = element("div", { className: "answer" });
+  if (suggestion.replies.length) {
+    box.append(
+      element(
+        "div",
+        { className: "replies" },
+        ...suggestion.replies.map((reply) => {
+          const button = element("button", { type: "button", className: "reply", textContent: reply });
+          button.setAttribute("aria-pressed", String(draft === reply));
+          button.addEventListener("click", () => {
+            state.drafts.set(path, reply);
+            state.said.delete(path);
+            render();
+          });
+          return button;
+        }),
+      ),
+    );
+  }
+  const field = element("textarea", { className: "answer-text", rows: 2, value: draft, placeholder: "Your answer" });
+  field.dataset.key = `answer:${path}`;
+  field.setAttribute("aria-label", `Your answer to: ${suggestion.question}`);
+  field.addEventListener("input", () => {
+    state.drafts.set(path, field.value);
+    renderSendBar(shownSuggestions(state.suggestions, today(state.context.timeZone)));
+  });
+  box.append(field);
+  return box;
+}
+
+function actions(suggestion) {
+  const busy = state.busy.has(suggestion.path);
+  const snooze = element("button", { type: "button", className: "btn ghost snooze", textContent: "Snooze a week", disabled: busy });
+  snooze.addEventListener("click", () => snoozeIt(suggestion));
+  const dismiss = element("button", { type: "button", className: "btn ghost dismiss", textContent: "Dismiss", disabled: busy });
+  dismiss.addEventListener("click", () => {
+    state.dismissing = { path: suggestion.path, topic: false, line: topicFrom(suggestion.question) };
+    render();
+  });
+  return element("div", { className: "actions" }, snooze, dismiss);
+}
+
+/** Dismiss, open: never asked again, and "Don't ask about this topic" with its line shown first, to change. */
+function dismissBox(suggestion) {
+  const choice = state.dismissing;
+  const box = element("div", { className: "dismiss-box" }, element("p", { textContent: "Dismiss it, and Helpers won't ask you this again." }));
+  const check = element("input", { type: "checkbox", className: "topic-check", checked: choice.topic });
+  check.dataset.key = `topic-check:${suggestion.path}`;
+  check.addEventListener("change", () => {
+    choice.topic = check.checked;
+    render();
+  });
+  box.append(element("label", { className: "check" }, check, " Don't ask about this topic either"));
+  if (choice.topic) {
+    const line = element("input", { type: "text", className: "topic-line", value: choice.line });
+    line.dataset.key = `topic-line:${suggestion.path}`;
+    line.setAttribute("aria-label", `The line to add to "Don't ask about"`);
+    line.addEventListener("input", () => (choice.line = line.value));
+    box.append(element("p", { className: "muted", textContent: `This line goes on your "Don't ask about" list. Change it as you like:` }), line);
+  }
+  const yes = element("button", { type: "button", className: "btn confirm-dismiss", textContent: "Dismiss" });
+  yes.addEventListener("click", () => dismissIt(suggestion, choice.topic ? topicLine(choice.line) : null));
+  const no = element("button", { type: "button", className: "btn ghost cancel", textContent: "Cancel" });
+  no.addEventListener("click", () => {
+    state.dismissing = null;
+    render();
+  });
+  box.append(element("div", { className: "actions" }, yes, no));
+  return box;
+}
+
+function renderHistory() {
+  const list = $("history");
+  list.replaceChildren();
+  $("history-empty").hidden = true;
+  if (state.loading) return note("history-note", "");
+  if (state.suggestionsProblem) return note("history-note", state.suggestionsProblem, "warn");
+  note("history-note", "");
+  const past = historyShown(state.suggestions);
+  if (!past.length) {
+    $("history-empty").hidden = false;
+    return;
+  }
+  for (const suggestion of past) list.append(historyItem(suggestion));
+}
+
+/** A fenced text block of a note's text, before or after. */
+function textBlock(label, text) {
+  return element("div", { className: `text ${label.toLowerCase()}` }, element("span", { className: "muted", textContent: `${label}:` }), element("pre", {}, element("code", { textContent: text })));
+}
+
+function historyItem(suggestion) {
+  const answered = suggestion.state === "answered";
+  const at = answered ? suggestion.answeredAt : suggestion.dismissedAt;
+  const decided = `${answered ? "Answered" : "Dismissed"}${at !== null ? ` ${whenWords(at, new Date(), where())}` : ""}`;
+  const head = element("p", { className: "tags" }, element("span", { className: `tag ${suggestion.state}`, textContent: decided }), element("span", { className: "tag", textContent: helperOf(suggestion.helper).name }));
+  if (suggestion.putBackAt !== null) head.append(element("span", { className: "tag put-back", textContent: "Put back" }));
+  const item = element("li", { className: `card past ${suggestion.state}` }, head, element("h2", { className: "question", textContent: suggestion.question }));
+  item.dataset.path = suggestion.path;
+  if (suggestion.answer) item.append(element("p", { className: "given" }, element("b", { textContent: "Your answer: " }), suggestion.answer));
+  if (suggestion.changes.length) {
+    item.append(
+      element(
+        "ul",
+        { className: "changes" },
+        ...suggestion.changes.map((change) =>
+          element(
+            "li",
+            { className: "change" },
+            element("p", {}, element("code", { textContent: change.path }), change.before === null ? " (new)" : ""),
+            ...(change.before === null ? [] : [textBlock("Before", change.before)]),
+            ...(change.after === null ? [] : [textBlock("After", change.after)]),
+          ),
+        ),
+      ),
+    );
+  } else if (answered) item.append(element("p", { className: "muted no-changes", textContent: "No note was changed." }));
+  if (suggestion.couldntChange.length) {
+    item.append(element("div", { className: "couldnt warn-box" }, element("p", { textContent: "Couldn't change:" }), element("ul", {}, ...suggestion.couldntChange.map((text) => element("li", { textContent: text })))));
+  }
+  if (suggestion.putBack.length) {
+    item.append(element("div", { className: "put-back-list" }, element("p", { textContent: "Put back:" }), element("ul", {}, ...suggestion.putBack.map((text) => element("li", { textContent: text })))));
+  }
+  if (suggestion.couldntPutBack.length) {
+    item.append(
+      element("div", { className: "couldnt-put-back warn-box" }, element("p", { textContent: "Couldn't put back:" }), element("ul", {}, ...suggestion.couldntPutBack.map((text) => element("li", { textContent: text })))),
+    );
+  }
+  const filing = state.filing.get(suggestion.path);
+  if (filing) item.append(element("p", { className: "filing", role: "status", textContent: "Being put back…" }));
+  else if (answered && suggestion.changes.length && suggestion.putBackAt === null) {
+    const button = element("button", { type: "button", className: "btn ghost put-back-button", textContent: "Put it back", disabled: !state.abilities.post });
+    button.addEventListener("click", () => putItBack(suggestion));
+    item.append(element("div", { className: "actions" }, button));
+    if (!state.abilities.post) item.append(element("p", { className: "note warn", textContent: "Helpers wasn't granted sending to its chats, so it can't put this back. You can grant it on the Apps page." }));
+  }
+  const said = saidAbout(suggestion.path);
+  if (said) item.append(said);
   return item;
 }
 
@@ -214,13 +486,179 @@ function renderHelpers() {
   }
 }
 
-for (const page of ["suggestions", "helpers"]) {
+for (const page of PAGES) {
   $(`tab-${page}`).addEventListener("click", () => {
     state.page = page;
     render();
   });
 }
 $("refresh").addEventListener("click", () => loadAll());
+$("send").addEventListener("click", () => sendAnswers());
+
+// ---- What the user does.
+
+/**
+ * The suggestion's note written as `content`, at the version it was read at, never over a change since (A18). Gives
+ * `"kept"`, `"staged"` (held for review), or `null` for not written; what to say of it is said near the suggestion.
+ */
+async function writeSuggestion(suggestion, content, what) {
+  const path = suggestion.path;
+  state.busy.add(path);
+  state.said.delete(path);
+  render();
+  let result = null;
+  try {
+    const { outcomes } = await request("aioe/brain.write", { path, content, intent: "replace", expect: suggestion.version ?? null });
+    const outcome = Array.isArray(outcomes) ? outcomes[0] : undefined;
+    const words = writeWords(outcome, what);
+    result = words === null ? "kept" : outcome?.outcome === "staged" ? "staged" : null;
+    if (words) state.said.set(path, { text: words, kind: "warn" });
+  } catch (error) {
+    if (error.code === "conflict") state.said.set(path, { text: `This suggestion changed since Helpers read it, so it isn't ${what.toLowerCase()}. Here it is as it is now: try again if you still want to.`, kind: "warn" });
+    else state.said.set(path, { text: `Couldn't save it (${error.code}): ${error.message}. It isn't ${what.toLowerCase()}.`, kind: "warn" });
+  } finally {
+    state.busy.delete(path);
+  }
+  if (result === "kept") state.drafts.delete(path);
+  await loadAll();
+  return result;
+}
+
+async function snoozeIt(suggestion) {
+  if (state.busy.has(suggestion.path)) return;
+  await writeSuggestion(suggestion, snoozed(suggestion.content, today(state.context.timeZone)), "Snoozed");
+}
+
+async function dismissIt(suggestion, topic) {
+  if (state.busy.has(suggestion.path)) return;
+  state.dismissing = null;
+  const result = await writeSuggestion(suggestion, dismissed(suggestion.content), "Dismissed");
+  // Added only once the dismissal is kept, or held for review: the user said yes to both.
+  if (topic && result !== null) await addTopic(suggestion.path, topic);
+}
+
+/** Adds a line to the "Don't ask about" list, at its version now: read again and added to once more on a conflict. */
+async function addTopic(path, topic) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let read;
+    try {
+      read = await readNote(DONT_ASK_PATH);
+    } catch (error) {
+      return sayTopic(path, `Couldn't read your "Don't ask about" list (${error.code}), so "${topic}" isn't on it. Add it yourself, or try again.`);
+    }
+    try {
+      const { outcomes } = await request("aioe/brain.write", {
+        path: DONT_ASK_PATH,
+        content: withTopic(read?.content ?? DONT_ASK_NOTE, topic),
+        intent: read ? "replace" : "create",
+        expect: read ? read.version : null,
+      });
+      const outcome = Array.isArray(outcomes) ? outcomes[0] : undefined;
+      if (outcome?.outcome === "created" || outcome?.outcome === "updated") return sayTopic(path, `Added "${topic}" to your "Don't ask about" list.`, "info");
+      if (outcome?.outcome === "staged") return sayTopic(path, `Your brain is holding "${topic}" for your "Don't ask about" list for review. It isn't on the list yet.`);
+      if (outcome?.outcome === "declined") return sayTopic(path, `Your brain declined adding "${topic}" to your "Don't ask about" list, so it isn't on it.`);
+      return sayTopic(path, `Your brain gave no answer Helpers knows about adding "${topic}" to your "Don't ask about" list, so it can't say whether it's there.`);
+    } catch (error) {
+      if (error.code === "conflict" && attempt === 0) continue;
+      return sayTopic(path, `Couldn't add "${topic}" to your "Don't ask about" list (${error.code}): ${error.message}.`);
+    }
+  }
+  return sayTopic(path, `Your "Don't ask about" list kept changing, so "${topic}" isn't on it. Try again.`);
+}
+
+function sayTopic(path, text, kind = "warn") {
+  const before = state.said.get(path);
+  state.said.set(path, { text: before ? `${before.text} ${text}` : text, kind: before?.kind === "warn" ? "warn" : kind });
+  render();
+}
+
+/** What a note says of a suggestion's filing, so the agent's word on it can be told apart from what was there. */
+const wordOn = (s) => JSON.stringify([s.state, s.couldntChange, s.putBackAt, s.putBack, s.couldntPutBack]);
+
+/** Send: every answer waiting on the page, in one message to the chat beside Helpers (`ui/message`). */
+async function sendAnswers() {
+  if (state.sending) return;
+  const shown = shownSuggestions(state.suggestions, today(state.context.timeZone));
+  const ready = readyToSend(shown);
+  if (!ready.length) return;
+  const answers = ready.map((s) => ({ path: s.path, question: s.question, answer: draftOf(s).trim() }));
+  state.sending = true;
+  state.sendMessage = null;
+  render();
+  try {
+    await post(answersMessage(answers));
+    for (const [i, s] of ready.entries()) {
+      state.filing.set(s.path, { kind: "answer", answer: answers[i].answer, chat: state.chat, was: wordOn(s) });
+      state.drafts.delete(s.path);
+      state.said.delete(s.path);
+    }
+    const until = answers.length === 1 ? "It shows as being filed until the chat has recorded it." : "They show as being filed until the chat has recorded them.";
+    const refresh = state.abilities.events ? "" : " Helpers isn't told what the chat does, so press Refresh to see what it filed.";
+    state.sendMessage = { text: `Sent to the chat beside Helpers. ${until}${refresh}`, kind: "info" };
+  } catch (error) {
+    state.sendMessage = { text: postProblem(error, answers.length === 1 ? "your answer" : "your answers"), kind: "warn" };
+  } finally {
+    state.sending = false;
+  }
+  render();
+}
+
+/** Put it back: an answered suggestion's changes, undone through the chat, never over a change since. */
+async function putItBack(suggestion) {
+  if (state.filing.has(suggestion.path)) return;
+  state.said.delete(suggestion.path);
+  state.filing.set(suggestion.path, { kind: "put-back", answer: suggestion.answer, chat: state.chat, was: wordOn(suggestion) });
+  render();
+  try {
+    await post(putBackMessage(suggestion));
+    const filing = state.filing.get(suggestion.path);
+    if (filing) filing.chat = state.chat;
+  } catch (error) {
+    state.filing.delete(suggestion.path);
+    state.said.set(suggestion.path, { text: postProblem(error, "it"), kind: "warn" });
+  }
+  render();
+}
+
+async function post(text) {
+  await request("ui/message", { role: "user", content: [{ type: "text", text }] });
+}
+
+// ---- The chat beside it: its events keep the page up to date.
+
+/**
+ * One of the chat's events. A tool call that finishes, or a turn's end, may have changed the notes: read them again.
+ * A turn that failed or was stopped ends what was being filed in that chat unrecorded, the answers kept to send again.
+ */
+function chatEvent(event) {
+  if (!event || typeof event !== "object") return;
+  if (event.kind === "tool_call" && (event.status === "completed" || event.status === "failed")) return void loadAll();
+  if (event.kind === "turn_failed" || (event.kind === "turn_ended" && event.stopReason === "cancelled")) {
+    const why = event.kind === "turn_failed" ? "The chat's turn failed" : "The chat was stopped";
+    for (const [path, filing] of state.filing) {
+      if (filing.chat !== null && filing.chat !== state.chat) continue;
+      state.filing.delete(path);
+      if (filing.kind === "answer") {
+        state.drafts.set(path, filing.answer);
+        state.said.set(path, { text: `${why} before your answer was filed. It's kept: send it again.`, kind: "warn" });
+      } else state.said.set(path, { text: `${why} before this was put back. Nothing was recorded: try again.`, kind: "warn" });
+    }
+    return void loadAll();
+  }
+  if (event.kind === "turn_ended") return void loadAll();
+}
+
+/**
+ * What was being filed that the notes now record: an answer once its suggestion is answered, or the agent wrote why it
+ * couldn't change a note; a put-back once the note says it was put back, or why not.
+ */
+function settleFiling() {
+  for (const [path, filing] of state.filing) {
+    const s = state.suggestions.find((each) => each.path === path);
+    if (!s) continue;
+    if (wordOn(s) !== filing.was) state.filing.delete(path);
+  }
+}
 
 // ---- The frame's size: the host sizes the frame to the page, so the page itself never scrolls. The height is
 // rounded up, and sent again whenever the page changes size.
@@ -237,18 +675,21 @@ new ResizeObserver(sendSize).observe(document.body);
 
 // ---- Loading.
 
-/** Reads a note, giving its content, or null when there is none. Throws any other failure. */
+/** Reads a note, giving `{ content, version }`, or null when there is none. Throws any other failure. */
 async function readNote(path) {
   try {
     const { note: read } = await request("aioe/brain.read", { path });
-    return typeof read?.content === "string" ? read.content : "";
+    return { content: typeof read?.content === "string" ? read.content : "", version: typeof read?.version === "string" ? read.version : null };
   } catch (error) {
     if (error.code === "not_found") return null;
     throw error;
   }
 }
 
-/** Every note one level under `path`, read with `from`: `{ items, unread }`. No folder there is no notes. Throws a failed list. */
+/**
+ * Every note one level under `path`, read with `from`, each with the `version` and `content` it was read at:
+ * `{ items, unread }`. No folder there is no notes. Throws a failed list.
+ */
 async function readFolder(path, from) {
   let entries;
   try {
@@ -262,8 +703,10 @@ async function readFolder(path, from) {
   const items = await Promise.all(
     notes.map(async (entry) => {
       try {
-        const read = from(entry.path, await readNote(entry.path));
+        const note = await readNote(entry.path);
+        const read = from(entry.path, note?.content ?? null);
         if (!read) unread++;
+        else Object.assign(read, { version: note.version, content: note.content });
         return read;
       } catch {
         unread++;
@@ -280,13 +723,13 @@ async function readFolder(path, from) {
  * Read again on each load, so a note held for review and then kept clears what was said about it.
  */
 async function ensureDontAsk() {
-  let content;
+  let read;
   try {
-    content = await readNote(DONT_ASK_PATH);
+    read = await readNote(DONT_ASK_PATH);
   } catch {
     return; // Unreadable just now: the suggestions can't be read either, and say why. Tried again on the next load.
   }
-  if (content !== null) {
+  if (read !== null) {
     state.dontAskMessage = null;
     return;
   }
@@ -301,40 +744,52 @@ async function ensureDontAsk() {
   }
 }
 
+/** Reads every note again. One asked for while one runs runs once more after it, so no change is missed. */
 let loading = null;
+let again = false;
 function loadAll() {
-  loading ??= (async () => {
-    state.loading = true;
-    render();
-    if (!state.branches.includes(BRANCH)) {
-      state.suggestions = [];
-      state.runs = [];
-      state.unread = 0;
-      state.suggestionsProblem = state.runsProblem = "Helpers wasn't granted its helpers branch, so it can't read or keep anything. You can grant it on the Apps page.";
-    } else {
-      await ensureDontAsk();
-      const [suggestions, runs] = await Promise.allSettled([readFolder(SUGGESTIONS_PATH, suggestionFrom), readFolder(RUNS_PATH, runFrom)]);
-      if (suggestions.status === "fulfilled") {
-        state.suggestions = suggestions.value.items;
-        state.unread = suggestions.value.unread;
-        state.suggestionsProblem = null;
-      } else {
-        state.suggestions = [];
-        state.unread = 0;
-        state.suggestionsProblem = brainProblem(suggestions.reason, "the suggestions");
-      }
-      if (runs.status === "fulfilled") {
-        state.runs = runs.value.items;
-        state.runsProblem = null;
-      } else {
-        state.runs = [];
-        state.runsProblem = brainProblem(runs.reason, "when the helpers last ran");
-      }
-    }
-    state.loading = false;
-    render();
+  if (loading) {
+    again = true;
+    return loading;
+  }
+  loading = (async () => {
+    do {
+      again = false;
+      await loadOnce();
+    } while (again);
   })().finally(() => (loading = null));
   return loading;
+}
+
+async function loadOnce() {
+  if (!state.branches.includes(BRANCH)) {
+    state.suggestions = [];
+    state.runs = [];
+    state.unread = 0;
+    state.suggestionsProblem = state.runsProblem = "Helpers wasn't granted its helpers branch, so it can't read or keep anything. You can grant it on the Apps page.";
+  } else {
+    await ensureDontAsk();
+    const [suggestions, runs] = await Promise.allSettled([readFolder(SUGGESTIONS_PATH, suggestionFrom), readFolder(RUNS_PATH, runFrom)]);
+    if (suggestions.status === "fulfilled") {
+      state.suggestions = suggestions.value.items;
+      state.unread = suggestions.value.unread;
+      state.suggestionsProblem = null;
+      settleFiling();
+    } else {
+      state.suggestions = [];
+      state.unread = 0;
+      state.suggestionsProblem = brainProblem(suggestions.reason, "the suggestions");
+    }
+    if (runs.status === "fulfilled") {
+      state.runs = runs.value.items;
+      state.runsProblem = null;
+    } else {
+      state.runs = [];
+      state.runsProblem = brainProblem(runs.reason, "when the helpers last ran");
+    }
+  }
+  state.loading = false;
+  render();
 }
 
 // ---- Start: the handshake, then the notes.
@@ -356,6 +811,7 @@ async function start() {
   notify("ui/notifications/initialized", {});
   const apps = result?.hostCapabilities?.experimental?.["aioe/apps"] ?? {};
   state.branches = Array.isArray(apps.branches) ? apps.branches : [];
+  state.abilities = { events: apps.chat?.events === true, post: apps.chat?.post === true };
   applyContext(result?.hostContext ?? {});
   await loadAll();
 }

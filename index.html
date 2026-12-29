@@ -18,6 +18,7 @@
 
     <nav class="tabs" aria-label="Pages">
       <button id="tab-suggestions" class="tab" type="button" aria-controls="suggestions-page" aria-pressed="true">Suggestions</button>
+      <button id="tab-history" class="tab" type="button" aria-controls="history-page" aria-pressed="false">History</button>
       <button id="tab-helpers" class="tab" type="button" aria-controls="helpers-page" aria-pressed="false">Helpers</button>
     </nav>
 
@@ -29,6 +30,17 @@
         <p id="empty-text"></p>
       </div>
       <ol id="suggestions" class="suggestions"></ol>
+      <div id="send-bar" class="send-bar" hidden>
+        <p id="send-count"></p>
+        <button id="send" class="btn" type="button">Send</button>
+      </div>
+      <p id="send-note" class="note" role="status" hidden></p>
+    </section>
+
+    <section id="history-page" aria-labelledby="tab-history" hidden>
+      <p id="history-note" class="note" role="status"></p>
+      <p id="history-empty" class="empty" hidden>Nothing answered or dismissed yet.</p>
+      <ol id="history" class="suggestions"></ol>
     </section>
 
     <section id="helpers-page" aria-labelledby="tab-helpers" hidden>

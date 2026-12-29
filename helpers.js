@@ -1,7 +1,8 @@
 // Helpers' reading and writing, as DATA.md lays it out: the suggestion notes in `helpers/suggestions/`, the record of
 // each helper's last run in `helpers/runs/`, and the "Don't ask about" note. Every reader is lenient: it never throws,
 // and what it can't read is left out. Which waiting suggestions show, in what order, and what the page says when there
-// are none are decided here too. No host protocol and no screen here, so Node can test it (test/helpers.test.js).
+// are none are decided here too, as are History, the notes Snooze and Dismiss write, and the messages Send and Put it
+// back pass to the chat beside the app. No host protocol and no screen here, so Node can test it (test/helpers.test.js).
 // A classic script, not a module: the app's frame has an origin of its own, and module scripts would need CORS from
 // the host.
 
@@ -113,15 +114,43 @@
     return { fields, body: text.slice(match[0].length), hasFront: true };
   }
 
-  /** The body's `## ` sections, by heading in lower case, each its text trimmed; the first of a heading counts. */
+  /**
+   * Tracks fenced code blocks line by line: `fenced(line)` says whether the line opens, closes or is inside one, so a
+   * heading in a fence (a note's old text under `## Changes`, say) isn't taken for one of the note's own.
+   */
+  function fenceTracker() {
+    let open = null;
+    return (line) => {
+      const fence = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      if (open) {
+        if (fence && fence[1][0] === open[0] && fence[1].length >= open.length && fence[2].trim() === "") open = null;
+        return true;
+      }
+      if (fence) {
+        open = fence[1];
+        return true;
+      }
+      return false;
+    };
+  }
+
+  /**
+   * The body's `## ` sections, by heading in lower case, each its text trimmed; the first of a heading counts. Lines in
+   * a fenced block are never headings.
+   */
   function sections(body) {
     const found = {};
     let heading = null;
     let lines = [];
+    const fenced = fenceTracker();
     const close = () => {
       if (heading !== null && !(heading in found)) found[heading] = lines.join("\n").trim();
     };
     for (const line of String(body).split(/\r?\n/)) {
+      if (fenced(line)) {
+        if (heading !== null) lines.push(line);
+        continue;
+      }
       const head = /^##\s+(.*?)\s*#*\s*$/.exec(line);
       if (head) {
         close();
@@ -144,6 +173,49 @@
       .filter(Boolean)
       .map((match) => match[1].replace(/^`(.*)`$/, "$1"))
       .filter((item) => item !== "");
+  }
+
+  /**
+   * A `## Changes` section's changed notes, in order, as DATA.md lays them out: a `### ` heading naming the note's path
+   * in backticks, then `Before:` and `After:`, each followed by a fenced block. Each is `{ path, before, after }`, the
+   * text inside its fence; `before` is null for a new note. A heading with no `After:` block is still listed, `after`
+   * null, so no changed note is left out.
+   */
+  function changesFrom(text) {
+    const changes = [];
+    let current = null;
+    let label = null;
+    let block = null;
+    let fence = null;
+    for (const line of String(text ?? "").split(/\r?\n/)) {
+      if (block !== null) {
+        const close = /^\s{0,3}(`{3,}|~{3,})\s*$/.exec(line);
+        if (close && close[1][0] === fence[0] && close[1].length >= fence.length) {
+          if (current && label) current[label] = block.join("\n");
+          block = null;
+          label = null;
+        } else block.push(line);
+        continue;
+      }
+      const head = /^###\s+(.*?)\s*$/.exec(line);
+      if (head) {
+        current = { path: head[1].replace(/^`(.*)`$/, "$1").trim(), before: null, after: null };
+        changes.push(current);
+        label = null;
+        continue;
+      }
+      const said = /^\s*\**(before|after)\**\s*:\s*\**\s*$/i.exec(line);
+      if (said) {
+        label = said[1].toLowerCase();
+        continue;
+      }
+      const open = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+      if (open) {
+        fence = open[1];
+        block = [];
+      }
+    }
+    return changes.filter((change) => change.path !== "");
   }
 
   /** Text, its runs of spaces made one, or "" for none. */
@@ -185,6 +257,12 @@
   function dayBefore(day) {
     const [y, m, d] = day.split("-").map(Number);
     return new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10);
+  }
+
+  /** The day `n` days after `day` (before it, for a negative `n`). */
+  function addDays(day, n) {
+    const [y, m, d] = day.split("-").map(Number);
+    return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
   }
 
   /** The hour (0 to 23) of `ms` in the time zone given. */
@@ -288,6 +366,15 @@
       better: tidy(body["what would get better"]),
       notes: list("notes", "notes"),
       replies: list("replies", "replies"),
+      // After it is answered, dismissed or put back: DATA.md's "After it is answered".
+      answer: (body["answer"] ?? "").trim(),
+      answeredAt: instant(f.answered),
+      dismissedAt: instant(f.dismissed),
+      changes: changesFrom(body["changes"]),
+      couldntChange: listItems(body["couldn't change"] ?? body["couldnt change"]),
+      putBackAt: instant(f["put-back"]),
+      putBack: listItems(body["put back"]),
+      couldntPutBack: listItems(body["couldn't put back"] ?? body["couldnt put back"]),
     };
   }
 
@@ -330,6 +417,137 @@
         if (aUp && a.about !== b.about) return a.about < b.about ? -1 : 1;
         return (b.made ?? 0) - (a.made ?? 0) || a.question.localeCompare(b.question);
       });
+  }
+
+  /**
+   * History: what was suggested and decided, newest first: every suggestion answered or dismissed, by when it was
+   * (`answered` or `dismissed`, else when it was made).
+   */
+  function historyShown(suggestions) {
+    const when = (s) => (s.state === "answered" ? s.answeredAt : s.dismissedAt) ?? s.made ?? 0;
+    return suggestions
+      .filter((s) => s && (s.state === "answered" || s.state === "dismissed"))
+      .sort((a, b) => when(b) - when(a) || a.question.localeCompare(b.question));
+  }
+
+  // ---- Changing a note.
+
+  /** A front-matter value as written: plain when YAML reads it back as the same text, else in JSON's double quotes. */
+  function yamlValue(value) {
+    const text = String(value);
+    return /^[\w./+-][\w ./:+-]*$/.test(text) && !/:\s|\s$|^(true|false|null|yes|no|on|off|~)$/i.test(text) ? text : JSON.stringify(text);
+  }
+
+  /**
+   * The note with these front-matter fields set (a `null` value takes the field out), every other line kept as it was:
+   * a field there already is changed where it is, its `- item` lines with it; a new one goes at the end. A note with no
+   * front matter is given one.
+   */
+  function setFields(content, fields) {
+    const text = typeof content === "string" ? content : "";
+    const match = FRONT.exec(text);
+    const lines = match ? match[1].split(/\r?\n/) : [];
+    const rest = match ? text.slice(match[0].length) : text;
+    const out = [];
+    const done = new Set();
+    for (let i = 0; i < lines.length; i++) {
+      const pair = /^([\w-]+):/.exec(lines[i]);
+      if (!pair || !Object.hasOwn(fields, pair[1])) {
+        out.push(lines[i]);
+        continue;
+      }
+      // Its block list's lines, or a value's further lines, go with it.
+      while (i + 1 < lines.length && /^\s+\S/.test(lines[i + 1])) i++;
+      if (!done.has(pair[1]) && fields[pair[1]] !== null) out.push(`${pair[1]}: ${yamlValue(fields[pair[1]])}`);
+      done.add(pair[1]);
+    }
+    for (const [key, value] of Object.entries(fields)) if (!done.has(key) && value !== null) out.push(`${key}: ${yamlValue(value)}`);
+    return `---\n${out.join("\n")}\n---\n${rest}`;
+  }
+
+  /** How long Snooze puts a suggestion off, in days. */
+  const SNOOZE_DAYS = 7;
+
+  /** A suggestion's note snoozed on `day`: hidden for a week, and waiting again from the day after it. */
+  function snoozed(content, day) {
+    return setFields(content, { state: "snoozed", until: addDays(day, SNOOZE_DAYS) });
+  }
+
+  /** A suggestion's note dismissed at `now`: never asked again. */
+  function dismissed(content, now = new Date()) {
+    return setFields(content, { state: "dismissed", until: null, dismissed: now.toISOString().replace(/\.\d{3}Z$/, "Z") });
+  }
+
+  /**
+   * The topic Dismiss offers to add to the "Don't ask about" list, for the user to change before it is added: the
+   * question, without its question mark.
+   */
+  function topicFrom(question) {
+    return tidy(question).replace(/[?？]+$/, "").trim();
+  }
+
+  /** A topic as one list line's text: one line, its spaces tidied, no leading dash. */
+  function topicLine(topic) {
+    return tidy(topic).replace(/^[-*]\s+/, "");
+  }
+
+  /** The "Don't ask about" note with `topic` added at its end, as a list item; the empty note when there was none. */
+  function withTopic(content, topic) {
+    const text = typeof content === "string" && content.trim() !== "" ? content : DONT_ASK_NOTE;
+    return `${text.replace(/\s*$/, "")}\n${/\n\s*[-*]\s/.test(text) ? "" : "\n"}- ${topicLine(topic)}\n`;
+  }
+
+  // ---- What Helpers says to the chat beside it.
+
+  /** The skill a chat of Helpers files answers with, and where the user adds it from. */
+  const SKILL = "brain-check";
+  const SKILL_FOLDER = "examples/library/skills/brain-check/";
+
+  const NO_SKILL = `Use your ${SKILL} skill. If you don't have it, say so first, and tell me to add it to my AIOE library from the Helpers app's \`examples/library/\` (copy the folder \`${SKILL_FOLDER}\` into \`skills/\` in my library); then carry on as below all the same.`;
+
+  /** Indents every line after the first, so a many-line answer stays inside its list item. */
+  const indented = (text, by) => String(text).trim().split(/\r?\n/).join(`\n${by}`);
+
+  /**
+   * The message Send passes to the chat beside Helpers: every answer waiting on the page, `[{ path, question, answer }]`.
+   * The answers are the user's approval, so the agent updates the notes with no second question, changes only what they
+   * call for, and records on each suggestion's note what it changed, before and after, or what it couldn't, and why.
+   */
+  function answersMessage(answers) {
+    const one = answers.length === 1;
+    const listed = answers.map(({ path, question, answer }, i) => `${i + 1}. "${tidy(question)}" (\`${path}\`)\n   My answer: ${indented(answer, "   ")}`);
+    return [
+      `${one ? "My answer" : "My answers"} to Helpers' ${one ? "question" : "questions"}, to file in my brain. ${NO_SKILL}`,
+      `${one ? "This answer is" : "These answers are"} my approval: update the notes now, without asking me again. Change only what ${one ? "the answer calls" : "each answer calls"} for, and nothing else.`,
+      listed.join("\n\n"),
+      [
+        `Then, on each suggestion's note named above, as Helpers' DATA.md says:`,
+        "",
+        "- Set `state: answered` and `answered` to the time now. Add `## Answer` with my answer as I gave it, and `## Changes` with each note you changed: its path, and its text before and after. Leave none out: I see them in Helpers' History.",
+        "- If you can't change a note an answer calls for, such as because this chat can't write there, leave that suggestion's `state: waiting`. Add `## Answer` with my answer, and under `## Couldn't change` the note's path and why. You can always write in `helpers`, as a chat of the Helpers app.",
+        "- If an answer needs no note changed, mark it answered all the same, with no `## Changes`.",
+      ].join("\n"),
+    ].join("\n\n");
+  }
+
+  /**
+   * The message Put it back passes to the chat beside Helpers, for an answered suggestion: write each changed note's
+   * text before back, but only over the text after, never over a change made since; and record on the suggestion's
+   * note what was put back and what wasn't, and why.
+   */
+  function putBackMessage(suggestion) {
+    const paths = suggestion.changes.map((change) => `- \`${change.path}\`${change.before === null ? " (it was new)" : ""}`);
+    return [
+      `Put back what my answer to "${tidy(suggestion.question)}" changed, from Helpers' History. ${NO_SKILL}`,
+      "Putting it back is my approval: do it now, without asking me again.",
+      `Each note's text before and after is under \`## Changes\` on the suggestion's note, \`${suggestion.path}\`. For each of these notes:\n\n${paths.join("\n")}`,
+      [
+        "- If the note still holds exactly its text after, write its text before back over it.",
+        "- If it has changed since, don't write over it: leave it as it is.",
+        "- If it was new (it has no text before), leave it: don't remove it.",
+      ].join("\n"),
+      "Then, on the suggestion's note, as Helpers' DATA.md says: set `put-back` to the time now, list under `## Put back` each note you put back, its path in backticks, and under `## Couldn't put back` each one you didn't, its path in backticks and why, such as that it has changed since. Keep `state: answered`.",
+    ].join("\n\n");
   }
 
   // ---- Runs.
@@ -417,6 +635,20 @@
     isWaiting,
     comingUp,
     shownSuggestions,
+    historyShown,
+    changesFrom,
+    addDays,
+    setFields,
+    SNOOZE_DAYS,
+    snoozed,
+    dismissed,
+    topicFrom,
+    topicLine,
+    withTopic,
+    SKILL,
+    SKILL_FOLDER,
+    answersMessage,
+    putBackMessage,
     runFrom,
     lastRan,
     emptyWords,
