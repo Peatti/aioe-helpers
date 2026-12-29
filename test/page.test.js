@@ -93,7 +93,7 @@ test("a later open, with the 'Don't ask about' note there, leaves it alone", { s
   await closing(await startFakeHost({ app: APP, record: true, notes: { "helpers/dont-ask-about.md": mine } }), async (host) => {
     await poll(() => host.frame.locator("#empty-text").innerText(), { timeout: 10_000 }).toBe(H.emptyWords([]).text);
     await host.frame.getByRole("button", { name: "Refresh" }).click();
-    await poll(() => host.brainCalls().filter((call) => call.tool === "read" && call.arguments.path === H.DONT_ASK_PATH).length).toBe(1);
+    await poll(() => host.brainCalls().filter((call) => call.tool === "read" && call.arguments.path === H.DONT_ASK_PATH).length).toBe(2);
     await poll(() => host.frame.locator("#empty-text").isVisible()).toBe(true);
     expect(writes(host)).toEqual([]);
     expect(readFileSync(join(host.notes, "helpers", "dont-ask-about.md"), "utf8")).toBe(mine);
@@ -140,6 +140,20 @@ test("waiting, snoozed, answered, dismissed and broken notes: only those waiting
     expect(writes(host)).toEqual([]);
     // Nothing is called an Inbox: the shell has one.
     expect(await frame.locator("body").innerText()).not.toMatch(/inbox/i);
+  });
+});
+
+test("when the only suggestion notes can't be read, it says so and gives no good news", { skip, timeout: 60_000 }, async () => {
+  const { startFakeHost, expect, poll } = await kit();
+  const notes = {
+    ...DONT_ASK,
+    "helpers/runs/brain-check.md": runNote(new Date().toISOString(), 1, "One thing."),
+    "helpers/suggestions/broken.md": "No front matter, so no question.\n",
+  };
+  await closing(await startFakeHost({ app: APP, record: true, notes }), async (host) => {
+    await poll(() => host.frame.locator("#suggestions-note").innerText(), { timeout: 10_000 }).toBe("1 suggestion note couldn't be read, so it isn't shown.");
+    expect(await host.frame.locator("#empty").isVisible()).toBe(false);
+    expect(await host.frame.locator("body").innerText()).not.toContain("Nothing needs you");
   });
 });
 

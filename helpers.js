@@ -222,13 +222,13 @@
    */
   function whenWords(ms, now = new Date(), where = {}) {
     const day = today(where.timeZone, new Date(ms));
-    const now_ = today(where.timeZone, now);
+    const nowDay = today(where.timeZone, now);
     const at = `at ${clock(ms, where)}`;
-    if (day === now_) {
+    if (day === nowDay) {
       const hour = hourIn(ms, where.timeZone);
       return `${hour < 12 ? "this morning" : hour < 18 ? "this afternoon" : "this evening"} ${at}`;
     }
-    if (day === dayBefore(now_)) return `yesterday ${at}`;
+    if (day === dayBefore(nowDay)) return `yesterday ${at}`;
     return `on ${dayWords(day, where)} ${at}`;
   }
 
@@ -248,7 +248,8 @@
 
   /** What to call a suggestion's kind. */
   function kindWords(helper, kind) {
-    return helperOf(helper).kinds[kind] ?? (kind ? kind[0].toUpperCase() + kind.slice(1) : "");
+    const kinds = helperOf(helper).kinds;
+    return (Object.hasOwn(kinds, kind) ? kinds[kind] : null) ?? (kind ? kind[0].toUpperCase() + kind.slice(1) : "");
   }
 
   /** The last part of a path, without `.md`. */
@@ -378,7 +379,7 @@
    * suggestion, each with its record (or null).
    */
   function helpersShown(runs, suggestions = []) {
-    const ids = [...HELPERS.map((h) => h.id)];
+    const ids = HELPERS.map((h) => h.id);
     for (const id of [...runs.filter(Boolean).map((r) => r.helper), ...suggestions.filter(Boolean).map((s) => s.helper)]) {
       if (id && !ids.includes(id)) ids.push(id);
     }

@@ -178,6 +178,7 @@ test("the Helpers page: Brain Check with its description from the code, then any
   assert.equal(H.kindWords("brain-check", "stale"), "Maybe out of date");
   assert.equal(H.kindWords("install-check", "slow-app"), "Slow-app");
   assert.equal(H.kindWords("brain-check", ""), "");
+  assert.equal(H.kindWords("brain-check", "constructor"), "Constructor");
 });
 
 test("the 'Don't ask about' note: written empty, read as its list items", () => {

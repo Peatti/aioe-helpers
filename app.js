@@ -85,8 +85,8 @@ const state = {
   runsProblem: null,
   /** What to tell the user about the "Don't ask about" note, when there is something. */
   dontAskMessage: null,
-  /** Whether this open has made sure the "Don't ask about" note is there. */
-  dontAskChecked: false,
+  /** Whether this open has written the "Don't ask about" note, whatever the brain answered. */
+  dontAskWritten: false,
 };
 const $ = (id) => document.getElementById(id);
 const where = () => state.context;
@@ -126,7 +126,8 @@ function describeOutcome(outcome) {
   const after = "Until it is, Brain Check can't run, as your brain has no helpers branch yet.";
   if (outcome?.outcome === "staged") return `Your brain is holding the new "Don't ask about" note for review${reason}. It isn't kept yet. ${after}`;
   if (outcome?.outcome === "declined") return `Your brain declined the new "Don't ask about" note${reason}, so it wasn't kept. ${after}`;
-  return `Your brain answered "${outcome?.outcome}" to the new "Don't ask about" note, which Helpers doesn't know, so it can't say whether it was kept.`;
+  if (!outcome?.outcome) return `Your brain gave no answer about the new "Don't ask about" note, so Helpers can't say whether it was kept.`;
+  return `Your brain answered "${outcome.outcome}" to the new "Don't ask about" note, which Helpers doesn't know, so it can't say whether it was kept.`;
 }
 
 // ---- The screen.
@@ -163,6 +164,8 @@ function renderSuggestions() {
     "warn",
   );
   if (!shown.length) {
+    // Notes that couldn't be read may be waiting on the user: no good news then, only the warning above.
+    if (state.unread) return;
     if (state.runsProblem) return note("suggestions-note", `Nothing is waiting on you. ${state.runsProblem}`, "warn");
     const empty = emptyWords(state.runs, new Date(), where());
     $("empty").hidden = false;
@@ -272,25 +275,28 @@ async function readFolder(path, from) {
 }
 
 /**
- * Makes sure the "Don't ask about" note is there, writing it empty when it isn't, once each time the app is opened.
- * `expect: null` so it is never written over: a `conflict` means it is there already.
+ * Makes sure the "Don't ask about" note is there, writing it empty when it isn't, at most once each time the app is
+ * opened. `expect: null` so it is never written over: a `conflict` means it is there already, which is what is wanted.
+ * Read again on each load, so a note held for review and then kept clears what was said about it.
  */
 async function ensureDontAsk() {
-  if (state.dontAskChecked) return;
   let content;
   try {
     content = await readNote(DONT_ASK_PATH);
   } catch {
-    return; // Unreadable just now: tried again on the next refresh.
+    return; // Unreadable just now: the suggestions can't be read either, and say why. Tried again on the next load.
   }
-  state.dontAskChecked = true;
-  if (content !== null) return;
+  if (content !== null) {
+    state.dontAskMessage = null;
+    return;
+  }
+  if (state.dontAskWritten) return;
   try {
     const { outcomes } = await request("aioe/brain.write", { path: DONT_ASK_PATH, content: DONT_ASK_NOTE, intent: "create", expect: null });
+    state.dontAskWritten = true;
     state.dontAskMessage = describeOutcome(Array.isArray(outcomes) ? outcomes[0] : undefined);
   } catch (error) {
     if (error.code === "conflict") return;
-    state.dontAskChecked = false;
     state.dontAskMessage = `Couldn't make the "Don't ask about" note (${error.code}): ${error.message}. Brain Check can't run until your brain has a helpers branch.`;
   }
 }

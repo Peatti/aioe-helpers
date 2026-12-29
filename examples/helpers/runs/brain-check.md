@@ -8,4 +8,4 @@ asked: 2
 
 ## Found
 
-Two things coming up that the brain is thin or out of date on: the boiler service and the trip to Porto. The rest of what's live looks right.
+Two things coming up that the brain is thin or out of date on: the boiler service and Mira's birthday. The rest of what's live looks right.
