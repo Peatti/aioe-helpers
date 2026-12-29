@@ -55,7 +55,7 @@ When you have more than you may ask, ask the most useful first: contradictions, 
 
 ## Before you ask
 
-Do this before every suggestion, on its own and with the user alike:
+Do this once before you ask anything, on its own and with the user alike, and keep to it for every question after:
 
 1. **List the past suggestions** with one `brain_list` of `helpers/suggestions`. Each note's title is its question. These are every question asked so far, whatever its state: waiting, snoozed, answered or dismissed.
 2. **Read the "Don't ask about" list,** `helpers/dont-ask-about.md`. Each list item is a topic. Treat it broadly: anything about that topic isn't asked.
@@ -78,7 +78,7 @@ In short, and `DATA.md` wins if they differ: the title is the question, one sent
 
 - **Never ask in the chat.** No one is there. Ask only by writing suggestions.
 - **Never change the user's notes.** Write only in `helpers`: suggestions, and your run record.
-- **Keep to the limit you are given,** as a maximum. When it depends on how many suggestions are waiting and the titles can't tell you, read the suggestion notes' `state` to count them. With none allowed, write no suggestion.
+- **Keep to the limit you are given,** as a maximum. When it depends on how many suggestions are waiting, the listing's count is enough when it is under that number: fewer suggestions in all can't be that many waiting. Only when there could be, open the suggestion notes to read their `state`, newest first, and stop once you know. With none allowed, write no suggestion.
 - **At the end, rewrite your run record,** `helpers/runs/brain-check.md`, as `DATA.md` says: when you ran, how many you asked, and what you found, in a sentence or two. When you found nothing that needs the user, say so plainly: that is a good result.
 
 ## With the user (a chat)

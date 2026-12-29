@@ -82,7 +82,7 @@ test("it and DATA.md agree: the paths, the kinds, the fields and sections it nam
   for (const kind of ["gap", "stale", "contradiction"]) assert.match(kindRow, new RegExp(`\`${kind}\``));
   for (const field of ["title", "helper", "kind", "state", "about", "notes", "answered"]) assert.match(DATA, new RegExp(`^\\| \`${field}\`( in the front matter)? \\|`, "m"), field);
   for (const section of ["## Why", "## What would get better", "## Answer", "## Changes", "## Couldn't change"]) {
-    assert.ok(SKILL.includes(section.slice(3)), `the skill doesn't name ${section}`);
+    assert.ok(SKILL.includes(`\`${section}\``) || SKILL.includes(`\`${section.slice(3)}\``), `the skill doesn't name ${section}`);
     assert.ok(DATA.includes(`\`${section}\``), `DATA.md doesn't name ${section}`);
   }
   for (const state of ["waiting", "snoozed", "answered", "dismissed"]) assert.ok(H.STATES.includes(state));
@@ -147,17 +147,18 @@ function fakeBrain(fixture, calls) {
       }
     });
     child.on("error", fail);
+    child.on("exit", (code) => fail(new Error(`the fake brain stopped early, with ${code}`)));
     child.stdin.write(messages.map((message) => `${JSON.stringify(message)}\n`).join(""));
   });
 }
 
-test("the fake brain lists with titles, reads, searches, gives the calendar, and writes only in helpers", async () => {
+test("the fake brain lists with titles, reads, searches, gives the calendar, and writes only in helpers", { timeout: 10_000 }, async () => {
   const [top, suggestions, note, found, events, outside, created, again, readBack] = await fakeBrain("needs-you", [
     ["brain_list", {}],
     ["brain_list", { path: "helpers/suggestions" }],
     ["brain_read", { path: "home/car.md" }],
     ["brain_search", { query: "Lisbon" }],
-    ["list_events", { from: "2027-01-01", to: "2027-01-31" }],
+    ["list_events", { from: "2027-01-01", to: "2027-01-08" }],
     ["brain_write", { path: "home/car.md", content: "changed", intent: "replace" }],
     ["brain_write", { path: "helpers/suggestions/2026-12-29-x.md", content: "---\ntitle: \"X?\"\n---\n", intent: "create" }],
     ["brain_write", { path: "helpers/suggestions/2026-12-29-x.md", content: "again", intent: "create" }],

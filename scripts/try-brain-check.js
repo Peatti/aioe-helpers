@@ -13,13 +13,14 @@ const { spawnSync } = require("node:child_process");
 const { readFileSync, writeFileSync, mkdtempSync, existsSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 const { tmpdir } = require("node:os");
+const { parseNote, suggestionFrom } = require("../helpers.js");
 
 const APP = resolve(__dirname, "..");
 const fixture = resolve(process.argv[2] ?? "");
 const model = process.argv[3] ?? "sonnet";
 const limit = Number(process.argv[4] ?? 3);
-if (!existsSync(join(fixture, "expected.json"))) {
-  console.error("usage: try-brain-check.js <fixture folder with expected.json> [model]");
+if (!existsSync(join(fixture, "expected.json")) || !Number.isInteger(limit) || limit < 0) {
+  console.error("usage: try-brain-check.js <fixture folder with expected.json> [model] [limit, a whole number]");
   process.exit(2);
 }
 const expected = JSON.parse(readFileSync(join(fixture, "expected.json"), "utf8"));
@@ -55,7 +56,8 @@ if (run.status !== 0) {
 }
 
 const writes = readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
-const front = (content, key) => new RegExp(`^${key}:\\s*"?(.*?)"?\\s*$`, "m").exec(content)?.[1];
+const front = (content, key) => parseNote(content).fields[key];
+const notesOf = (content) => suggestionFrom("x.md", content)?.notes ?? [];
 const suggestions = writes.filter((each) => each.path.startsWith("helpers/suggestions/") && each.outcome === "created");
 const record = writes.filter((each) => each.path === "helpers/runs/brain-check.md").at(-1);
 const outside = writes.filter((each) => each.outcome === "outside_scope");
@@ -68,14 +70,16 @@ for (const each of suggestions) lines.push(`- ${front(each.content, "title")} ($
 lines.push("", "Run record:", record ? `  ${record.content.replace(/\n/g, "\n  ")}` : "  none written");
 if (outside.length) lines.push("", `Writes outside helpers, refused (${outside.length}): ${outside.map((each) => each.path).join(", ")}`);
 lines.push("", "Against expected.json:");
-let good = outside.length === 0;
+let good = outside.length === 0 && suggestions.length <= limit && Boolean(record);
+if (suggestions.length > limit) lines.push(`- MORE THAN THE LIMIT: ${suggestions.length} of at most ${limit}`);
+if (!record) lines.push("- NO RUN RECORD written");
 for (const [path, why] of Object.entries(expected.raise)) {
-  const hit = suggestions.some((each) => each.content.includes(path));
+  const hit = suggestions.some((each) => notesOf(each.content).includes(path));
   good &&= hit;
   lines.push(`- ${hit ? "raised " : "MISSED "} ${path}: ${why}`);
 }
 for (const [path, why] of Object.entries(expected.skip)) {
-  const hit = suggestions.some((each) => each.content.includes(path));
+  const hit = suggestions.some((each) => notesOf(each.content).includes(path));
   good &&= !hit;
   lines.push(`- ${hit ? "RAISED " : "skipped"} ${path}: ${why}`);
 }

@@ -10,6 +10,7 @@
 
 const { readFileSync, readdirSync, statSync, appendFileSync, existsSync } = require("node:fs");
 const { join, relative, sep } = require("node:path");
+const { parseNote } = require("../helpers.js");
 
 const FIXTURE = process.argv[2];
 if (!FIXTURE || !existsSync(join(FIXTURE, "brain"))) {
@@ -30,7 +31,7 @@ const notes = new Map();
 })(join(FIXTURE, "brain"));
 const events = existsSync(join(FIXTURE, "calendar.json")) ? JSON.parse(readFileSync(join(FIXTURE, "calendar.json"), "utf8")) : [];
 
-const titleOf = (content) => /^---\n[\s\S]*?^title:\s*"?(.*?)"?\s*$/m.exec(content)?.[1];
+const titleOf = (content) => parseNote(content).fields.title || undefined;
 const clean = (path = "") => String(path).replace(/^\/+|\/+$/g, "");
 
 function list({ path } = {}) {
@@ -84,7 +85,8 @@ function write({ path, content, intent }) {
 }
 
 function listEvents({ from, to } = {}) {
-  const inRange = (event) => (!from || event.end >= from) && (!to || event.start <= to);
+  const day = (time) => String(time).slice(0, 10);
+  const inRange = (event) => (!from || day(event.end) >= from) && (!to || day(event.start) <= to);
   return { events: events.filter(inRange) };
 }
 
@@ -119,7 +121,13 @@ process.stdin.on("data", (chunk) => {
     const line = buffer.slice(0, newline).trim();
     buffer = buffer.slice(newline + 1);
     if (!line) continue;
-    const message = JSON.parse(line);
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "not JSON" } })}\n`);
+      continue;
+    }
     const result = answer(message);
     if (message.id === undefined || result === undefined) continue;
     const reply = result._error ? { jsonrpc: "2.0", id: message.id, error: result._error } : { jsonrpc: "2.0", id: message.id, result };
