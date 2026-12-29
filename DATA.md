@@ -133,11 +133,11 @@ Two things coming up that the brain is thin on: the boiler service and Ada's bir
 
 ## Seen
 
-- `home/boiler.md` 7f3a9c
-- `home/landlord.md` 2b81e0
-- `people/ada.md` c40d12
-- `helpers/suggestions/2026-12-29-is-the-boiler-service-still-due-in-february.md` 91ab33 waiting
-- `helpers/suggestions/2026-12-20-who-is-the-new-dentist.md` 5e6f70 snoozed until 2027-01-03
+- `home/boiler.md` 7f3a9c04
+- `home/landlord.md` 2b81e0d7
+- `people/ada.md` c40d12a9
+- `helpers/suggestions/2026-12-29-is-the-boiler-service-still-due-in-february.md` 91ab3356 waiting
+- `helpers/suggestions/2026-12-20-who-is-the-new-dentist.md` 5e6f70b1 snoozed until 2027-01-03
 ```
 
 | Part | Meaning |

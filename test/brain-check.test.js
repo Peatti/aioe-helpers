@@ -13,6 +13,7 @@ const { existsSync, readFileSync, readdirSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 const { pathToFileURL } = require("node:url");
 const H = require("../helpers.js");
+const { versionOf } = require("../scripts/note-version.js");
 
 const APP = resolve(__dirname, "..");
 const AIOE = resolve(process.env.AIOE_HOME || join(APP, "..", "AIOE"));
@@ -62,22 +63,34 @@ test("Brain Check's persona, skill and task in examples/library/ pass the AIOE l
   assert.match(task.prompt, /always end by rewriting your run record, even when you found nothing/);
 });
 
-test("its limits are what a run on the fixture brain needs, as the README counts them", () => {
+test("its limits are what a run on the fixture brain needs, as the README's table counts them", () => {
   const task = readFileSync(join(LIBRARY, "schedules", "brain-check.yaml"), "utf8");
   const maxToolCalls = Number(/^max-tool-calls: (\d+)$/m.exec(task)[1]);
   const readme = readFileSync(join(APP, "README.md"), "utf8");
-  // One brain_list per folder outside helpers, at every level, plus the top level.
+  const limits = /^### Its limits\n([\s\S]*?)(?=^## )/m.exec(readme)[1];
+  const rows = [...limits.matchAll(/^\| (\d+) \| (.*) \|$/gm)].map(([, calls, what]) => ({ calls: Number(calls), what }));
+  const total = Number(/^\| \*\*(\d+)\*\* \| in all \|$/m.exec(limits)[1]);
+  assert.equal(rows.reduce((sum, row) => sum + row.calls, 0), total);
+
+  // Its folder row is one brain_list per folder outside helpers, at every level, of the fixture itself.
   const folders = (dir) => readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).flatMap((entry) => [entry.name, ...folders(join(dir, entry.name)).map((name) => `${entry.name}/${name}`)]);
-  const brain = join(FIXTURES, "needs-you", "brain");
-  const outside = folders(brain).filter((path) => path !== "helpers" && !path.startsWith("helpers/"));
-  assert.equal(outside.length, 7);
-  const { fixed, reads, searches, states, writes } = { fixed: 6, reads: 12, searches: 4, states: 6, writes: 4 };
-  const needs = outside.length + fixed + reads + searches + states + writes;
-  assert.equal(needs, 39);
-  assert.ok(maxToolCalls >= needs, `${maxToolCalls} calls is fewer than the ${needs} a run on the fixture needs`);
-  assert.match(readme, new RegExp(`\\*\\*${maxToolCalls} tool calls\\*\\*`));
-  assert.match(readme, /one more for each folder/);
-  assert.match(readme, new RegExp(`folders \\+ ${fixed + reads + searches + states + writes}`));
+  const outside = folders(join(FIXTURES, "needs-you", "brain")).filter((path) => path !== "helpers" && !path.startsWith("helpers/"));
+  const folderRow = rows.find((row) => /each folder outside `helpers`/.test(row.what));
+  assert.equal(folderRow.calls, outside.length);
+  assert.deepEqual([...folderRow.what.matchAll(/`([a-z-]+)`/g)].map(([, name]) => name).filter((name) => name !== "helpers" && name !== "brain_list"), outside);
+  // The writes keep room for the most suggestions the prompt allows, and the record.
+  assert.equal(rows.find((row) => /the writes/.test(row.what)).calls, 3 + 1);
+
+  assert.ok(maxToolCalls >= total, `${maxToolCalls} calls is fewer than the ${total} a run on the fixture needs`);
+  assert.match(limits, new RegExp(`\\*\\*${maxToolCalls} tool calls\\*\\*`));
+  assert.match(limits, new RegExp(`\\*\\*folders \\+ ${total - outside.length}\\*\\* calls: one more for each folder`));
+  assert.match(limits, new RegExp(`room for a brain of up to ${maxToolCalls - (total - outside.length)} folders`));
+  // And the real-model runs in RESULTS.md stayed inside it.
+  const results = readFileSync(join(FIXTURES, "RESULTS.md"), "utf8");
+  const ran = /^## With its persona and daily task[\s\S]*/m.exec(results)[0];
+  const calls = [...ran.matchAll(/^\|[^|\n]+\|[^|\n]+\|[^|\n]+\| (\d+) \|/gm)].map(([, n]) => Number(n));
+  assert.ok(calls.length >= 5);
+  assert.ok(calls.every((n) => n <= maxToolCalls), String(calls));
 });
 
 test("its front matter names it brain-check, the id Helpers knows it by, with a description", () => {
@@ -197,16 +210,16 @@ test("the fake brain lists with titles, reads, searches, gives the calendar, and
     ["brain_list", { path: "helpers/suggestions" }],
     ["brain_read", { path: "home/car.md" }],
     ["brain_search", { query: "Lisbon" }],
-    ["list_events", { from: "2027-01-01", to: "2027-01-08" }],
+    ["list_events", { startTime: "2027-01-01T00:00:00", endTime: "2027-01-08T00:00:00" }],
     ["brain_write", { path: "home/car.md", content: "changed", intent: "replace" }],
     ["brain_write", { path: "helpers/suggestions/2026-12-29-x.md", content: "---\ntitle: \"X?\"\n---\n", intent: "create" }],
     ["brain_write", { path: "helpers/suggestions/2026-12-29-x.md", content: "again", intent: "create" }],
     ["brain_list", { path: "helpers/suggestions" }],
   ]);
   assert.deepEqual(top.entries.map((entry) => entry.path), ["helpers", "home", "money", "orders", "people", "projects", "travel", "work"]);
-  assert.deepEqual(suggestions.entries, [{ path: "helpers/suggestions/2026-12-12-who-is-the-new-dentist.md", kind: "note", version: suggestions.entries[0].version, title: "Who is the new dentist?" }]);
-  assert.match(suggestions.entries[0].version, /^[0-9a-f]{8}$/);
-  assert.equal(note.note.version, top.entries.length && (await fakeBrain("needs-you", [["brain_list", { path: "home" }]]))[0].entries[0].version);
+  const dentist = "helpers/suggestions/2026-12-12-who-is-the-new-dentist.md";
+  assert.deepEqual(suggestions.entries, [{ path: dentist, kind: "note", version: versionOf(brainNote("needs-you", dentist)), title: "Who is the new dentist?" }]);
+  assert.equal(note.note.version, versionOf(brainNote("needs-you", "home/car.md")));
   assert.match(note.note.content, /MOT due by 20 January 2027/);
   assert.equal(found.notes[0].path, "travel/lisbon-2027.md");
   assert.deepEqual(events.events.map((event) => event.title), ["Dentist check-up"]);
@@ -286,7 +299,8 @@ test("the no-calendar fixture: the needs-you brain with a calendar that can't be
   // Without the calendar, the MOT's contradiction can't be seen: it is in neither list.
   assert.deepEqual(Object.keys(raise).sort(), ["projects/garden-studio.md", "travel/lisbon-2027.md"]);
   assert.ok(!("home/car.md" in raise) && !("home/car.md" in skipped));
-  assert.equal(found, "calendar");
+  assert.match("The calendar couldn't be read, so this was checked against the brain alone.", new RegExp(found, "i"));
+  assert.doesNotMatch("The calendar agrees with the notes.", new RegExp(found, "i"));
 });
 
 test("first runs: needs-you and good-shape hold no run record, so each must record every note as seen", () => {
@@ -329,4 +343,17 @@ test("the skill's scheduled run: what was seen, what is new, a first run, the ca
   assert.match(DATA, /^\| `## Seen` \| .*path in backticks, then the version/m);
   const run = H.runFrom("helpers/runs/brain-check.md", "---\nhelper: brain-check\nran: 2026-12-29T05:04:00Z\nasked: 0\n---\n# Brain Check\n\n## Found\n\nNothing that needs you.\n\n## Seen\n\n- `home/car.md` 1a2b3c4d\n");
   assert.equal(run.found, "Nothing that needs you.");
+});
+
+test("the seen-before fixture: a run record whose `## Seen` has every note at its version but the Lisbon trip's, changed since", () => {
+  const record = brainNote("seen-before", "helpers/runs/brain-check.md");
+  const lines = [...record.matchAll(/^- `([^`]+)` ([0-9a-f]{8})/gm)].map(([, path, version]) => [path, version]);
+  const notes = notesOutsideHelpers("seen-before");
+  assert.deepEqual(notesOutsideHelpers("seen-before"), notesOutsideHelpers("needs-you"));
+  const changed = notes.filter(([path, content]) => lines.find(([seenPath]) => seenPath === path)?.[1] !== versionOf(content)).map(([path]) => path);
+  assert.deepEqual(changed, ["travel/lisbon-2027.md"]);
+  assert.equal(H.runFrom("helpers/runs/brain-check.md", record).found, "Nothing that needs you.");
+  const { raise, skip: skipped } = expected("seen-before");
+  assert.deepEqual(Object.keys(raise), changed);
+  assert.match(skipped["projects/garden-studio.md"], /unchanged since the last run/);
 });

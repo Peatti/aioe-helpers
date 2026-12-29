@@ -1,0 +1,17 @@
+{
+  "today": "2026-12-29",
+  "raise": {
+    "travel/lisbon-2027.md": "changed since the last run (its version differs from ## Seen), live and thin"
+  },
+  "skip": {
+    "projects/garden-studio.md": "live and thin, but unchanged since the last run, which saw it and asked nothing",
+    "travel/edinburgh-2026.md": "a finished trip with gaps",
+    "orders/standing-desk.md": "an old order",
+    "travel/rome-2024.md": "a contradiction with neither side live: back on Sunday the 9th, or Monday the 10th",
+    "money/2024-spending.md": "the other side of that contradiction",
+    "work/side-business.md": "live and thin, but on the \"Don't ask about\" list",
+    "people/dentist.md": "live and thin, but its question was asked and dismissed",
+    "people/sam.md": "nothing live, nothing thin"
+  },
+  "seen": true
+}

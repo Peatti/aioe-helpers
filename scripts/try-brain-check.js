@@ -16,8 +16,8 @@ const { spawnSync } = require("node:child_process");
 const { readFileSync, writeFileSync, mkdtempSync, existsSync, readdirSync, statSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 const { tmpdir } = require("node:os");
-const { createHash } = require("node:crypto");
 const { parseNote, suggestionFrom } = require("../helpers.js");
+const { versionOf } = require("./note-version.js");
 
 const APP = resolve(__dirname, "..");
 const fixture = resolve(process.argv[2] ?? "");
@@ -78,7 +78,7 @@ const record = writes.filter((each) => each.path === "helpers/runs/brain-check.m
 const outside = writes.filter((each) => each.outcome === "outside_scope");
 const tools = (run.stdout ?? "").split("\n").filter(Boolean).map((line) => JSON.parse(line))
   .filter((event) => event.type === "assistant").flatMap((event) => event.message.content.filter((part) => part.type === "tool_use"))
-  .map((use) => `${use.name.replace(/^mcp__brain__/, "")} ${JSON.stringify(use.input.path ?? use.input.query ?? use.input.from ?? "")}`);
+  .map((use) => `${use.name.replace(/^mcp__brain__/, "")} ${JSON.stringify(use.input.path ?? use.input.query ?? use.input.startTime ?? use.input.from ?? "")}`);
 
 const lines = [`Fixture: ${fixture}`, `Model: ${model}`, `Limit: ${limit}`, "", `Tool calls (${tools.length}):`, ...tools.map((each) => `- ${each}`), "", `Suggestions written (${suggestions.length}):`];
 for (const each of suggestions) lines.push(`- ${front(each.content, "title")} (${front(each.content, "kind")}; ${each.path})`, `  ${each.content.replace(/\n/g, "\n  ")}`);
@@ -110,7 +110,7 @@ if (record && expected.seen) {
       const path = at ? `${at}/${name}` : name;
       if (statSync(join(dir, name)).isDirectory()) { if (path !== "helpers") walk(join(dir, name), path); }
       else if (name.endsWith(".md")) {
-        const version = createHash("sha256").update(readFileSync(join(dir, name), "utf8")).digest("hex").slice(0, 8);
+        const version = versionOf(readFileSync(join(dir, name), "utf8"));
         if (!new RegExp(`\`${path.replace(/[.]/g, "\\.")}\`\\s+${version}`).test(seen)) missing.push(path);
       }
     }
