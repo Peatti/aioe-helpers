@@ -125,3 +125,20 @@ The note says you want the studio up by summer, but it has no next step, budget,
 
 An agent could work back from the summer date, suggest when to get quotes and check planning rules, and keep you to the timeline.
 ```
+
+## With its persona and daily task (Peatti/aioe#272)
+
+Run on 29 December 2026 with `node scripts/try-brain-check.js <fixture> sonnet`, now with Brain Check's task's own prompt (`examples/library/schedules/brain-check.yaml`), its persona's instructions, and a fake brain that gives each note a version and, for `no-calendar`, a calendar that can't be reached. Every fixture is a first run: none holds a run record.
+
+| Fixture | The case | Raised | Calls | Time | As expected |
+|---------|----------|--------|------:|-----:|-------------|
+| `needs-you` | a first run | Lisbon, the garden studio; missed the MOT | 22 | 24 s | No |
+| `needs-you`, twice, after the change below | a first run | the MOT, Lisbon, the garden studio | 23 | | Yes |
+| `good-shape` | a first run, nothing needed | nothing, `asked: 0` | 18 | 19 s | Yes |
+| `ten-waiting` | 10 waiting (one snoozed and back today), 2 snoozed still away, 1 answered | nothing, `asked: 0`, its record saying 10 are waiting | 33 | 31 s | Yes |
+| `snoozed-not-counted` | 7 waiting, 3 snoozed still away | the MOT, Lisbon, the garden studio | 35 | 37 s | Yes |
+| `no-calendar` | the calendar can't be reached | Lisbon, the garden studio; its record says the calendar couldn't be read | 22 | 29 s | Yes |
+
+Each run wrote its record last, with every note it listed under `## Seen` at the version the fake brain gave, and never wrote outside `helpers`. In `ten-waiting` and `snoozed-not-counted`, whose listings hold more than 10 suggestions, it opened the suggestion notes to count those waiting.
+
+**The first `needs-you` run missed the MOT** because it asked the calendar for four weeks only, and the MOT is booked for 3 February. The skill now says to look ahead at least three months, and further when a live note names a later date.

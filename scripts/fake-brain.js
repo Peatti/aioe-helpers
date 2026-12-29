@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 // A made-up brain and calendar for trying Brain Check with a real model: an MCP server on stdin and stdout that
 // offers the AIOE's brain tools (brain_search, brain_read, brain_list, brain_write) and a calendar's list_events, read
-// from a fixture folder in test/fixtures/brain-check/. It writes nothing to disk but its log: each brain_write's path,
+// from a fixture folder in test/fixtures/brain-check/, each note with a version (a checksum of its text), and the
+// calendar from its calendar.json, or, with none, a calendar that can't be reached. It writes nothing to disk but its log: each brain_write's path,
 // intent and content goes on a line of FAKE_BRAIN_LOG, and the note is kept for the rest of the run. Like Brain
 // Check's persona, it reads every branch and writes only `helpers`. Used by scripts/try-brain-check.js, never by
 // `npm test`: it needs no model itself.
 //
 // node scripts/fake-brain.js <fixture folder>
 
+const { createHash } = require("node:crypto");
 const { readFileSync, readdirSync, statSync, appendFileSync, existsSync } = require("node:fs");
 const { join, relative, sep } = require("node:path");
 const { parseNote } = require("../helpers.js");
@@ -29,9 +31,13 @@ const notes = new Map();
     else if (name.endsWith(".md")) notes.set(relative(join(FIXTURE, "brain"), full).split(sep).join("/"), readFileSync(full, "utf8"));
   }
 })(join(FIXTURE, "brain"));
-const events = existsSync(join(FIXTURE, "calendar.json")) ? JSON.parse(readFileSync(join(FIXTURE, "calendar.json"), "utf8")) : [];
+/** The fixture's calendar, or null when it has none: then the calendar can't be reached. */
+const events = existsSync(join(FIXTURE, "calendar.json")) ? JSON.parse(readFileSync(join(FIXTURE, "calendar.json"), "utf8")) : null;
+const UNREACHABLE = { error: { code: "unavailable", message: "the calendar can't be reached: its connector is signed out" } };
 
 const titleOf = (content) => parseNote(content).fields.title || undefined;
+/** A note's version: changes whenever its text does, as the brain spec says. */
+const versionOf = (content) => createHash("sha256").update(content).digest("hex").slice(0, 8);
 const clean = (path = "") => String(path).replace(/^\/+|\/+$/g, "");
 
 function list({ path } = {}) {
@@ -42,7 +48,7 @@ function list({ path } = {}) {
     if (!notePath.startsWith(prefix)) continue;
     const rest = notePath.slice(prefix.length);
     const slash = rest.indexOf("/");
-    if (slash === -1) entries.set(notePath, { path: notePath, kind: "note", title: titleOf(content) });
+    if (slash === -1) entries.set(notePath, { path: notePath, kind: "note", version: versionOf(content), title: titleOf(content) });
     else entries.set(prefix + rest.slice(0, slash), { path: prefix + rest.slice(0, slash), kind: "folder" });
   }
   if (at && entries.size === 0) return { error: { code: "not_found", message: `nothing at ${at}` } };
@@ -53,7 +59,7 @@ function read({ path }) {
   const at = clean(path);
   const content = notes.get(at) ?? notes.get(`${at}.md`);
   if (content === undefined) return { error: { code: "not_found", message: `no note at ${at}` } };
-  return { note: { path: notes.has(at) ? at : `${at}.md`, title: titleOf(content), content } };
+  return { note: { path: notes.has(at) ? at : `${at}.md`, version: versionOf(content), title: titleOf(content), content } };
 }
 
 function search({ query, limit = 10 }) {
@@ -62,7 +68,7 @@ function search({ query, limit = 10 }) {
     .map(([path, content]) => ({ path, content, score: words.filter((word) => `${path} ${content}`.toLowerCase().includes(word)).length }))
     .filter((hit) => hit.score > 0)
     .sort((a, b) => b.score - a.score);
-  return { notes: scored.slice(0, Math.min(limit, 50)).map(({ path, content }) => ({ path, title: titleOf(content), snippet: content.replace(/^---[\s\S]*?---\n/, "").slice(0, 160) })) };
+  return { notes: scored.slice(0, Math.min(limit, 50)).map(({ path, content }) => ({ path, version: versionOf(content), title: titleOf(content), snippet: content.replace(/^---[\s\S]*?---\n/, "").slice(0, 160) })) };
 }
 
 function write({ path, content, intent }) {
@@ -77,17 +83,24 @@ function write({ path, content, intent }) {
   if (intent === "create" && had !== undefined) outcome = { outcome: "declined", reason: "a note is already there" };
   else if (intent === "append" && had === undefined) outcome = { outcome: "declined", reason: "no note there to add to" };
   else {
-    notes.set(at, intent === "append" ? `${had}\n${content}` : content);
-    outcome = { outcome: had === undefined ? "created" : "updated" };
+    const now = intent === "append" ? `${had}\n${content}` : content;
+    notes.set(at, now);
+    outcome = { outcome: had === undefined ? "created" : "updated", before: had === undefined ? null : versionOf(had), after: versionOf(now) };
   }
   if (LOG) appendFileSync(LOG, `${JSON.stringify({ ...entry, ...outcome })}\n`);
   return { notes: [{ path: at, ...outcome }] };
 }
 
 function listEvents({ from, to } = {}) {
+  if (events === null) return UNREACHABLE;
   const day = (time) => String(time).slice(0, 10);
   const inRange = (event) => (!from || day(event.end) >= from) && (!to || day(event.start) <= to);
   return { events: events.filter(inRange) };
+}
+
+function listCalendars() {
+  if (events === null) return UNREACHABLE;
+  return { calendars: [{ id: "primary", name: "Calendar" }] };
 }
 
 const TOOLS = [
@@ -96,6 +109,7 @@ const TOOLS = [
   { name: "brain_list", run: list, description: "List what is directly inside a path in the user's brain: its notes and folders. Leave path empty for the top level, which shows all branches.", inputSchema: { type: "object", properties: { path: { type: "string" } } } },
   { name: "brain_write", run: write, description: "Ask the user's brain to remember something. Give a path, the content as Markdown, and an intent: create for a new note, append to add to the end of an existing note, or replace to rewrite one. The brain decides what to do and reports it for each note: created, updated, staged (held for the brain's own review) or declined, with a reason. You can write to the branch helpers. The user can see everything you write.", inputSchema: { type: "object", properties: { path: { type: "string" }, content: { type: "string" }, intent: { type: "string", enum: ["create", "append", "replace"] } }, required: ["path", "content", "intent"] } },
   { name: "list_events", run: listEvents, description: "List the user's calendar events between two dates, from and to (YYYY-MM-DD), each with its title, start and end.", inputSchema: { type: "object", properties: { from: { type: "string" }, to: { type: "string" } } } },
+  { name: "list_calendars", run: listCalendars, description: "List the user's calendars, each with its id and name.", inputSchema: { type: "object", properties: {} } },
 ];
 
 function answer(message) {

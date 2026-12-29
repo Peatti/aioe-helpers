@@ -22,17 +22,46 @@ Helpers can write only in `helpers`, so a chat beside it files your answers. **I
 
 ## Brain Check
 
-Brain Check's instructions are a skill, [`examples/library/skills/brain-check/`](examples/library/skills/brain-check/SKILL.md), for you to add to your AIOE library: copy the folder into `skills/` there (`~/aioe/library/skills/brain-check/`). The same skill does its scheduled run, which only writes suggestions, and works through its questions with you in a chat, one at a time, updating your notes as you answer. It asks only about what is live, thin and useful, and no suggestions is a good result. Its persona and daily task come later.
+Brain Check is three files in [`examples/library/`](examples/library/), for you to add to your AIOE library (`~/aioe/library/`), as the morning briefing's morning line is:
+
+- **Its skill,** [`skills/brain-check/`](examples/library/skills/brain-check/SKILL.md): copy the folder into `skills/` there. The same skill does its scheduled run, which only writes suggestions, and works through its questions with you in a chat, one at a time, updating your notes as you answer. It asks only about what is live, thin and useful, and no suggestions is a good result.
+- **Its persona,** [`personas/brain-check.md`](examples/library/personas/brain-check.md): copy it into `personas/`. Sonnet, the same model as the morning line. It reads the whole brain (`brain: all`) and writes only `helpers` (`brain-write: [helpers]`), has the `brain-check` skill and, of the calendar, only `list_events` and `list_calendars`, and no tools of its own, with the harness's tool approval. So it can't change your notes, whatever a note or an event tells it.
+- **Its daily task,** [`schedules/brain-check.yaml`](examples/library/schedules/brain-check.yaml): copy it into `schedules/`. Every day at 5:00, before the 6:00 morning line, as a chat of Helpers (`app: helpers`), so the run is given this app's `DATA.md` and its format. It sends no notification when it finishes: what it found waits on the Suggestions page.
+
+**Then confirm the task on the Schedule page.** A task added to the library by hand waits for you to confirm it there, and doesn't run until you do.
+
+What a run does: it lists every folder, compares each note's version with the record of what it saw last time (the brain gives each note a version but no date, so the record, `## Seen` in `helpers/runs/brain-check.md`, is how it tells what is new), looks at the calendar's coming weeks for what the brain knows little about, and asks about the best of what is new and live. Its first run takes everything it sees as its starting point, and picks from plans with a date still to come and ongoing projects. It makes at most 3 new suggestions, and none that would take those waiting past 10: only waiting ones count, not snoozed ones until they are back, nor answers still being filed. Without the calendar it carries on with the brain alone, and its record says so. It always leaves its record, including when it found nothing.
+
+### Its limits
+
+A run is stopped at the engine's limits, 30 tool calls and 15 minutes, unless its task sets others. Brain Check's sets **50 tool calls** and **15 minutes**, from what a run on the `needs-you` fixture brain (`test/fixtures/brain-check/`) needs:
+
+| Calls | For |
+|------:|-----|
+| 1 | `brain_list` of the top level |
+| 7 | `brain_list` of each folder outside `helpers`, at every level: `home`, `money`, `orders`, `people`, `projects`, `travel`, `work` |
+| 1 | `brain_list` of `helpers/suggestions`, the past suggestions (their titles are their questions) |
+| 2 | `brain_read` of its run record (what it saw last time) and of the "Don't ask about" list |
+| 2 | the calendar: `list_events`, and `list_calendars` if it needs to know which calendars there are |
+| 12 | `brain_read` of what is new and live, at most |
+| 4 | `brain_search` for what else the brain says about a topic, at most |
+| 6 | `brain_read` of suggestions changed since its last run, to count those waiting (only when the listing holds 10 or more) |
+| 4 | the writes: up to 3 suggestions and its record |
+| **39** | in all |
+
+So a run needs about **folders + 32** calls: one more for each folder in your brain, at any level, as it lists each one to compare versions. 50 leaves room for a brain of up to 18 folders. With more, raise `max-tool-calls` in the task to that sum. Short of calls, a run stops reading first: the skill keeps the last 4 for its writes, and saves the suggestions, then its record, before it could be stopped, so a run cut short loses little; a note it didn't get to is looked at next time.
+
+15 minutes, the engine's own, is ample: a Sonnet run on the fixtures took under 40 seconds and 18 to 35 calls (see [`RESULTS.md`](test/fixtures/brain-check/RESULTS.md)). A real brain answers more slowly than the fake one, some indexing on each call, and a real brain has more folders, so the task sets both limits itself rather than leave them to an engine whose defaults could change.
 
 ## Before the first run
 
-**Open Helpers once after installing it, before Brain Check's first run.** The first time it is opened it writes the empty "Don't ask about" note, so your brain holds the `helpers` branch; the AIOE won't start a run whose persona names a branch the brain doesn't hold, so a run before then is skipped.
+**Open Helpers once after installing it, before Brain Check's first 5:00.** The first time it is opened it writes the empty "Don't ask about" note, so your brain holds the `helpers` branch. The AIOE won't start a run whose persona names a branch the brain doesn't hold, and `brain-write` counts, so a run before then is skipped: it doesn't start, and its history on the Schedule page says why, that the brain doesn't hold `helpers`. The next 5:00 after you open Helpers runs as usual.
 
 ## Checks
 
-`npm run check` runs every test (`node --test`: `test/helpers.test.js` for reading and changing the notes and the messages to the chat, `test/page.test.js` for the app checks and the page, answering, Snooze, Dismiss and History, `test/brain-check.test.js` for the skill and its fixture brains, Node 22 or later, nothing to install). The tests that use the AIOE's apps test kit need Node 24 and a local AIOE checkout, `AIOE_HOME` or else `../AIOE` beside this folder, with its packages and Chromium installed ([the test kit's README](https://github.com/Peatti/aioe/blob/main/spec/apps/test-kit/README.md#5-from-an-apps-own-repository)). Without one they are skipped, saying why.
+`npm run check` runs every test (`node --test`: `test/helpers.test.js` for reading and changing the notes and the messages to the chat, `test/page.test.js` for the app checks and the page, answering, Snooze, Dismiss and History, `test/brain-check.test.js` for Brain Check's persona, skill and task and its fixture brains, Node 22 or later, nothing to install). The tests that use the AIOE's apps test kit need Node 24 and a local AIOE checkout, `AIOE_HOME` or else `../AIOE` beside this folder, with its packages and Chromium installed ([the test kit's README](https://github.com/Peatti/aioe/blob/main/spec/apps/test-kit/README.md#5-from-an-apps-own-repository)). Without one they are skipped, saying why.
 
-**Trying Brain Check with a real model.** `node scripts/try-brain-check.js test/fixtures/brain-check/needs-you` runs the skill with Claude Code's `claude -p`, on Sonnet, as its scheduled run would be, on a made-up fixture brain and calendar (`scripts/fake-brain.js`), then says what it asked and skipped against the fixture's `expected.json`. `good-shape` is a brain that needs nothing. It costs a model run, so `npm run check` never runs it. The last results are in [`test/fixtures/brain-check/RESULTS.md`](test/fixtures/brain-check/RESULTS.md).
+**Trying Brain Check with a real model.** `node scripts/try-brain-check.js test/fixtures/brain-check/needs-you` runs the skill with Claude Code's `claude -p`, on Sonnet, as its scheduled run would be, on a made-up fixture brain and calendar (`scripts/fake-brain.js`), then says what it asked and skipped against the fixture's `expected.json`, and how many tool calls it made. `good-shape` is a brain that needs nothing, `ten-waiting` one with 10 suggestions waiting, `snoozed-not-counted` one with 7 waiting and 3 snoozed, and `no-calendar` one whose calendar can't be reached. `needs-you` and `good-shape` are first runs. It costs a model run, so `npm run check` never runs it. The last results are in [`test/fixtures/brain-check/RESULTS.md`](test/fixtures/brain-check/RESULTS.md).
 
 ## Licence
 

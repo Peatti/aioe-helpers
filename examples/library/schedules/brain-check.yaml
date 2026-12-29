@@ -1,0 +1,8 @@
+name: Brain Check
+persona: personas/brain-check.md
+app: helpers
+prompt: "This is Brain Check's scheduled run, on your own: no one is in the chat. Use the brain-check skill and follow its steps for a scheduled run. Make at most 3 new suggestions, and none that would take the waiting ones past 10. The run is stopped at 50 tool calls or 15 minutes, so keep your last 4 calls for your writes, and always end by rewriting your run record, even when you found nothing."
+cron: "0 5 * * *"
+max-tool-calls: 50
+max-minutes: 15
+on: true

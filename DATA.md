@@ -130,6 +130,14 @@ asked: 2
 ## Found
 
 Two things coming up that the brain is thin on: the boiler service and Ada's birthday. The rest of what's live looks right.
+
+## Seen
+
+- `home/boiler.md` 7f3a9c
+- `home/landlord.md` 2b81e0
+- `people/ada.md` c40d12
+- `helpers/suggestions/2026-12-29-is-the-boiler-service-still-due-in-february.md` 91ab33 waiting
+- `helpers/suggestions/2026-12-20-who-is-the-new-dentist.md` 5e6f70 snoozed until 2027-01-03
 ```
 
 | Part | Meaning |
@@ -138,6 +146,7 @@ Two things coming up that the brain is thin on: the boiler service and Ada's bir
 | `ran` | When its last run finished, an ISO 8601 time with its offset or `Z`. Missing, or not a time: it hasn't run. |
 | `asked` | How many new suggestions that run made, a whole number, `0` when it found nothing that needs the user. |
 | `## Found` | What it found, in a sentence or two, said plainly. A brain in good shape is a good result: "Nothing that needs you." |
+| `## Seen` | Optional, the helper's own: what it saw on that run, so the next can tell what is new, as the brain gives each note a version but no date. One list item per note: its path in backticks, then the version the brain gave; for a suggestion, then its `state`, and `until <day>` when snoozed. Helpers doesn't show it. |
 
 The Suggestions page uses the latest `ran` of any helper for its empty state, "Checked this morning at 5:04. Nothing needs you." With no run recorded it says no helper has run yet, never that all is well. The Helpers page shows each helper with what it does (Brain Check's description is in the app's code), when it last ran and what it found.
 

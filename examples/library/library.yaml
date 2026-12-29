@@ -1,2 +1,2 @@
-# Only so this folder checks as an AIOE library. Your library has its own: copy skills/brain-check/, not this.
+# Only so this folder checks as an AIOE library. Your library has its own: copy skills/brain-check/, personas/brain-check.md and schedules/brain-check.yaml into it, not this.
 spec: library/0.1

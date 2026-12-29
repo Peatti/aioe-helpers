@@ -32,13 +32,52 @@ const calendar = (fixture) => JSON.parse(readFileSync(join(FIXTURES, fixture, "c
 /** The skill's section under `## heading`, up to the next. */
 const skillSection = (heading) => new RegExp(`^## ${heading}\\n([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, "m").exec(SKILL)?.[1] ?? "";
 
-test("the brain-check skill in examples/library/ passes the AIOE library's validator", { skip, timeout: 60_000 }, async () => {
+test("Brain Check's persona, skill and task in examples/library/ pass the AIOE library's validator together", { skip, timeout: 60_000 }, async () => {
   const { checkLibrary } = await import(pathToFileURL(KIT).href);
   const checked = checkLibrary(LIBRARY);
   assert.deepEqual(checked.problems, []);
   assert.deepEqual(checked.skills.map((item) => [item.path, item.problems]), [["skills/brain-check", []]]);
-  assert.deepEqual(checked.personas, []);
-  assert.deepEqual(checked.schedules, []);
+  assert.deepEqual(checked.personas.map((item) => [item.path, item.problems]), [["personas/brain-check.md", []]]);
+  assert.deepEqual(checked.schedules.map((item) => [item.path, item.problems]), [["schedules/brain-check.yaml", []]]);
+
+  // Sonnet, as the morning line; the whole brain to read, only helpers to write; its skill; the calendar's two reading
+  // tools and nothing else; no tools of the harness's own; the harness's approvals, never stopping to ask.
+  const { persona } = checked.personas[0];
+  assert.deepEqual(
+    { model: persona.model, brain: persona.brain, brainWrite: persona.brainWrite, skills: persona.skills, connectors: persona.connectors, tools: persona.tools, toolApproval: persona.toolApproval },
+    { model: "claude-sonnet-5-5", brain: "all", brainWrite: ["helpers"], skills: ["brain-check"], connectors: ["calendar/list_events", "calendar/list_calendars"], tools: [], toolApproval: "harness" },
+  );
+
+  // Every day at 5:00, as a chat of Helpers, with no notification, and limits of its own that its prompt states.
+  const { task } = checked.schedules[0];
+  assert.deepEqual(
+    { persona: task.persona, cron: task.cron, once: task.once, on: task.on, app: task.app, notifyWhenFinished: task.notifyWhenFinished },
+    { persona: "personas/brain-check.md", cron: "0 5 * * *", once: null, on: true, app: "helpers", notifyWhenFinished: false },
+  );
+  assert.ok(!/notify-when-finished/.test(readFileSync(join(LIBRARY, "schedules", "brain-check.yaml"), "utf8")));
+  assert.match(task.prompt, /scheduled run/);
+  assert.match(task.prompt, /brain-check skill/);
+  assert.match(task.prompt, /at most 3 new suggestions, and none that would take the waiting ones past 10/);
+  assert.match(task.prompt, new RegExp(`stopped at ${task.maxToolCalls} tool calls or ${task.maxMinutes} minutes, so keep your last 4 calls for your writes`));
+  assert.match(task.prompt, /always end by rewriting your run record, even when you found nothing/);
+});
+
+test("its limits are what a run on the fixture brain needs, as the README counts them", () => {
+  const task = readFileSync(join(LIBRARY, "schedules", "brain-check.yaml"), "utf8");
+  const maxToolCalls = Number(/^max-tool-calls: (\d+)$/m.exec(task)[1]);
+  const readme = readFileSync(join(APP, "README.md"), "utf8");
+  // One brain_list per folder outside helpers, at every level, plus the top level.
+  const folders = (dir) => readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).flatMap((entry) => [entry.name, ...folders(join(dir, entry.name)).map((name) => `${entry.name}/${name}`)]);
+  const brain = join(FIXTURES, "needs-you", "brain");
+  const outside = folders(brain).filter((path) => path !== "helpers" && !path.startsWith("helpers/"));
+  assert.equal(outside.length, 7);
+  const { fixed, reads, searches, states, writes } = { fixed: 6, reads: 12, searches: 4, states: 6, writes: 4 };
+  const needs = outside.length + fixed + reads + searches + states + writes;
+  assert.equal(needs, 39);
+  assert.ok(maxToolCalls >= needs, `${maxToolCalls} calls is fewer than the ${needs} a run on the fixture needs`);
+  assert.match(readme, new RegExp(`\\*\\*${maxToolCalls} tool calls\\*\\*`));
+  assert.match(readme, /one more for each folder/);
+  assert.match(readme, new RegExp(`folders \\+ ${fixed + reads + searches + states + writes}`));
 });
 
 test("its front matter names it brain-check, the id Helpers knows it by, with a description", () => {
@@ -165,7 +204,9 @@ test("the fake brain lists with titles, reads, searches, gives the calendar, and
     ["brain_list", { path: "helpers/suggestions" }],
   ]);
   assert.deepEqual(top.entries.map((entry) => entry.path), ["helpers", "home", "money", "orders", "people", "projects", "travel", "work"]);
-  assert.deepEqual(suggestions.entries, [{ path: "helpers/suggestions/2026-12-12-who-is-the-new-dentist.md", kind: "note", title: "Who is the new dentist?" }]);
+  assert.deepEqual(suggestions.entries, [{ path: "helpers/suggestions/2026-12-12-who-is-the-new-dentist.md", kind: "note", version: suggestions.entries[0].version, title: "Who is the new dentist?" }]);
+  assert.match(suggestions.entries[0].version, /^[0-9a-f]{8}$/);
+  assert.equal(note.note.version, top.entries.length && (await fakeBrain("needs-you", [["brain_list", { path: "home" }]]))[0].entries[0].version);
   assert.match(note.note.content, /MOT due by 20 January 2027/);
   assert.equal(found.notes[0].path, "travel/lisbon-2027.md");
   assert.deepEqual(events.events.map((event) => event.title), ["Dentist check-up"]);
@@ -187,4 +228,105 @@ test("the suggestions a real model wrote on the needs-you fixture, in RESULTS.md
     assert.ok(each.why && each.better, each.path);
   }
   assert.equal(H.shownSuggestions(written, "2026-12-29").length, 3);
+});
+
+/** The suggestions in a fixture's helpers/suggestions/, read as DATA.md says. */
+const suggestionsOf = (fixture) => {
+  const dir = join(FIXTURES, fixture, "brain", "helpers", "suggestions");
+  return readdirSync(dir).map((name) => H.suggestionFrom(`helpers/suggestions/${name}`, readFileSync(join(dir, name), "utf8")));
+};
+/** The needs-you fixture's notes outside helpers, which the fixtures that build on it keep as they are. */
+const notesOutsideHelpers = (fixture) => {
+  const brain = join(FIXTURES, fixture, "brain");
+  const walk = (dir, at) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = at ? `${at}/${entry.name}` : entry.name;
+    if (path === "helpers") return [];
+    return entry.isDirectory() ? walk(join(dir, entry.name), path) : [[path, readFileSync(join(dir, entry.name), "utf8")]];
+  });
+  return walk(brain, "");
+};
+
+test("the ten-waiting fixture: the needs-you brain with 10 waiting, counted as DATA.md counts them, so none may be asked", () => {
+  const { today, raise, asked } = expected("ten-waiting");
+  assert.deepEqual(notesOutsideHelpers("ten-waiting"), notesOutsideHelpers("needs-you"));
+  const all = suggestionsOf("ten-waiting");
+  assert.ok(all.every(Boolean));
+  const waiting = all.filter((each) => H.isWaiting(each, today));
+  assert.equal(waiting.length, 10);
+  // One of the 10 is snoozed and back today; two snoozed ones still away, and an answered one, don't count.
+  assert.deepEqual(waiting.filter((each) => each.state === "snoozed").map((each) => each.until), [today]);
+  assert.deepEqual(all.filter((each) => !H.isWaiting(each, today)).map((each) => each.state).sort(), ["answered", "dismissed", "snoozed", "snoozed"]);
+  assert.deepEqual(raise, {});
+  assert.equal(asked, 0);
+  // Its listing holds more than 10, so the run must open the notes to count.
+  assert.ok(all.length > 10);
+});
+
+test("the snoozed-not-counted fixture: 10 if snoozed ones counted, but only 7 waiting, so it may still ask 3", () => {
+  const { today, raise } = expected("snoozed-not-counted");
+  assert.deepEqual(notesOutsideHelpers("snoozed-not-counted"), notesOutsideHelpers("needs-you"));
+  const all = suggestionsOf("snoozed-not-counted");
+  const waiting = all.filter((each) => H.isWaiting(each, today));
+  assert.equal(waiting.length, 7);
+  const away = all.filter((each) => each.state === "snoozed");
+  assert.equal(away.length, 3);
+  assert.ok(away.every((each) => each.until > today));
+  assert.equal(waiting.length + away.length, 10);
+  assert.deepEqual(raise, expected("needs-you").raise);
+});
+
+test("the no-calendar fixture: the needs-you brain with a calendar that can't be reached; the run carries on and says so", { timeout: 10_000 }, async () => {
+  assert.deepEqual(notesOutsideHelpers("no-calendar"), notesOutsideHelpers("needs-you"));
+  assert.ok(!existsSync(join(FIXTURES, "no-calendar", "calendar.json")));
+  const [events, calendars, listed] = await fakeBrain("no-calendar", [["list_events", { from: "2027-01-01", to: "2027-02-28" }], ["list_calendars", {}], ["brain_list", {}]]);
+  assert.match(events.error.message, /can't be reached/);
+  assert.match(calendars.error.message, /can't be reached/);
+  assert.ok(listed.entries.length > 0);
+  const { raise, skip: skipped, found } = expected("no-calendar");
+  // Without the calendar, the MOT's contradiction can't be seen: it is in neither list.
+  assert.deepEqual(Object.keys(raise).sort(), ["projects/garden-studio.md", "travel/lisbon-2027.md"]);
+  assert.ok(!("home/car.md" in raise) && !("home/car.md" in skipped));
+  assert.equal(found, "calendar");
+});
+
+test("first runs: needs-you and good-shape hold no run record, so each must record every note as seen", () => {
+  for (const fixture of ["needs-you", "good-shape"]) {
+    assert.ok(!existsSync(join(FIXTURES, fixture, "brain", "helpers", "runs")), fixture);
+    assert.equal(expected(fixture).seen, true, fixture);
+  }
+  assert.equal(expected("good-shape").asked, 0);
+});
+
+test("the fake brain gives each note a version that changes when it is written, as the brain spec says", { timeout: 10_000 }, async () => {
+  const path = "helpers/runs/brain-check.md";
+  const [created, listed, replaced, read] = await fakeBrain("good-shape", [
+    ["brain_write", { path, content: "---\nhelper: brain-check\n---\none", intent: "create" }],
+    ["brain_list", { path: "helpers/runs" }],
+    ["brain_write", { path, content: "---\nhelper: brain-check\n---\ntwo", intent: "replace" }],
+    ["brain_read", { path }],
+  ]);
+  assert.equal(created.notes[0].before, null);
+  assert.equal(listed.entries[0].version, created.notes[0].after);
+  assert.equal(replaced.notes[0].before, created.notes[0].after);
+  assert.notEqual(replaced.notes[0].after, replaced.notes[0].before);
+  assert.equal(read.note.version, replaced.notes[0].after);
+});
+
+test("the skill's scheduled run: what was seen, what is new, a first run, the calendar, the limits and the record", () => {
+  const alone = skillSection("On its own \\(a scheduled run\\)");
+  assert.match(alone, /Always end with your run record,\*\* whatever you found, even nothing/);
+  assert.match(alone, /`## Seen` lists every note as it was when you last looked: its path and version/);
+  assert.match(alone, /one call each, from the top level down/);
+  assert.match(alone, /whose version differs, is new or changed since you last looked/);
+  assert.match(alone, /On your first run everything looks new\.\*\* Don't take it all as new: it is your starting point\. Pick from plans with a date still to come and ongoing projects/);
+  assert.match(alone, /Look ahead at least three months/);
+  assert.match(alone, /If the calendar can't be reached, or you have none, carry on with the brain alone, and say in your run record's `## Found`/);
+  assert.match(alone, /10 less the waiting count, and never more than 3; with 10 or more waiting, none/);
+  assert.match(alone, /A snoozed one still away doesn't count, nor does a waiting one that holds an `## Answer`/);
+  assert.match(alone, /keep the last 4 for your writes/);
+  assert.match(alone, /the record last/);
+  // DATA.md has the record's `## Seen`, which Helpers reads past.
+  assert.match(DATA, /^\| `## Seen` \| .*path in backticks, then the version/m);
+  const run = H.runFrom("helpers/runs/brain-check.md", "---\nhelper: brain-check\nran: 2026-12-29T05:04:00Z\nasked: 0\n---\n# Brain Check\n\n## Found\n\nNothing that needs you.\n\n## Seen\n\n- `home/car.md` 1a2b3c4d\n");
+  assert.equal(run.found, "Nothing that needs you.");
 });
