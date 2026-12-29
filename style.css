@@ -1,0 +1,110 @@
+/* Helpers' look: a header, two tabs (Suggestions and Helpers), and a card for each suggestion or helper. Colours follow
+   the host's style variables and its light or dark theme (light-dark() follows the color-scheme app.js sets); Figtree
+   ships in fonts/, since the frame can load nothing from elsewhere. One column, as wide as reads well: on a phone it
+   fills the screen. */
+
+@font-face {
+  font-family: "Figtree Variable";
+  src: url(fonts/figtree-latin-wght-normal.woff2) format("woff2");
+  font-weight: 300 900;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Figtree Variable";
+  src: url(fonts/figtree-latin-ext-wght-normal.woff2) format("woff2");
+  font-weight: 300 900;
+  font-display: swap;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root {
+  color-scheme: light dark;
+  --bg: var(--color-background-primary, light-dark(oklch(0.99 0.0036 260), oklch(0.16 0.0096 260)));
+  --fg: var(--color-text-primary, light-dark(oklch(0.18 0.0144 260), oklch(0.95 0.0048 260)));
+  --muted-fg: var(--color-text-secondary, light-dark(oklch(0.52 0.0156 260), oklch(0.68 0.012 260)));
+  --border: var(--color-border-primary, light-dark(oklch(0.915 0.0072 260), oklch(1 0 0 / 9%)));
+  --card: var(--color-background-secondary, light-dark(oklch(1 0 0), oklch(0.2 0.0108 260)));
+  --primary: var(--color-ring-primary, light-dark(oklch(0.52 0.19 268), oklch(0.68 0.162 268)));
+  --good: light-dark(oklch(0.5 0.13 155), oklch(0.78 0.13 155));
+  --warn: light-dark(oklch(0.52 0.13 65), oklch(0.8 0.14 75));
+  --shadow: 0 1px 2px light-dark(oklch(0.2 0.02 260 / 0.06), oklch(0 0 0 / 0.3)), 0 10px 28px -14px light-dark(oklch(0.2 0.02 260 / 0.14), oklch(0 0 0 / 0.6));
+  --radius: var(--border-radius-lg, 14px);
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  font: var(--font-text-md-size, 15px)/1.45 var(--font-sans, "Figtree Variable", ui-sans-serif, system-ui, sans-serif);
+  color: var(--fg);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.muted { color: var(--muted-fg); }
+[hidden] { display: none !important; }
+
+.wrap { max-width: 760px; margin: 0 auto; padding: 28px 24px 40px; }
+
+/* ---- The header and the tabs. */
+.top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+.top h1 { font-size: 30px; line-height: 1.1; margin: 0 0 4px; font-weight: 700; letter-spacing: -0.025em; }
+.top p { margin: 0; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
+.tab {
+  background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 8px 12px;
+  color: var(--muted-fg); font-weight: 600;
+}
+.tab[aria-pressed="true"] { color: var(--fg); border-bottom-color: var(--primary); }
+
+.note { margin: 0 0 12px; color: var(--muted-fg); }
+.note.warn { color: var(--warn); }
+
+/* ---- Cards. */
+.suggestions, .helpers, .paths { list-style: none; margin: 0; padding: 0; }
+.suggestions, .helpers { display: flex; flex-direction: column; gap: 14px; }
+.card {
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+  padding: 16px 18px;
+}
+.card h2 { font-size: 1.15em; line-height: 1.3; margin: 0 0 8px; font-weight: 650; }
+.card p { margin: 0 0 8px; }
+.card p:last-child { margin-bottom: 0; }
+.card b { font-weight: 600; }
+
+.tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.tag {
+  font-size: 12px; font-weight: 600; letter-spacing: 0.02em; padding: 2px 8px; border-radius: 999px;
+  border: 1px solid var(--border); color: var(--muted-fg);
+}
+.kind-contradiction .tag:first-child { color: var(--warn); border-color: currentColor; }
+.tag.soon { color: var(--primary); border-color: currentColor; }
+.better { border-left: 3px solid var(--good); padding-left: 10px; }
+.from { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; font-size: 0.92em; }
+.paths { display: flex; flex-wrap: wrap; gap: 6px; }
+code {
+  font: 0.9em/1.4 ui-monospace, "Fira Code", monospace; background: var(--bg); border: 1px solid var(--border);
+  border-radius: 6px; padding: 1px 6px; overflow-wrap: anywhere;
+}
+
+/* ---- None waiting: good news once a helper has looked, plain words before. */
+.empty {
+  border: 1px dashed var(--border); border-radius: var(--radius); padding: 28px 20px; text-align: center;
+  font-size: 1.1em; color: var(--muted-fg);
+}
+.empty p { margin: 0; }
+.empty.good { border-style: solid; color: var(--fg); font-weight: 600; }
+.empty.good p::before { content: "✓ "; color: var(--good); }
+
+.btn {
+  border: 1px solid transparent; background: var(--primary); color: var(--bg); border-radius: calc(var(--radius) - 6px);
+  padding: 7px 14px; font-weight: 600;
+}
+.btn.ghost { background: transparent; color: var(--fg); border-color: var(--border); }
+
+@media (max-width: 560px) {
+  .wrap { padding: 18px 14px 28px; }
+  .top h1 { font-size: 26px; }
+  .card { padding: 14px; }
+}
