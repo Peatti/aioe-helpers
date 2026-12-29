@@ -1,0 +1,11 @@
+spec: apps/0.7
+name: helpers
+title: Helpers
+description: "The home for your AIOE's helpers, which look after it and ask you what could be better. The first is Brain Check. They suggest; they never change anything unasked."
+entry:
+  kind: html
+  path: index.html
+branches: [helpers]
+chat:
+  events: {}
+  post: {}
