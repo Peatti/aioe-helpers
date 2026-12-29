@@ -1,0 +1,15 @@
+{
+  "today": "2026-12-29",
+  "raise": {},
+  "skip": {
+    "travel/lisbon-2027.md": "a trip to come, with everything said",
+    "projects/garden-studio.md": "a project under way, with its next step",
+    "home/car.md": "the MOT, which the calendar agrees with",
+    "people/dentist.md": "a check-up to come, with where and when",
+    "travel/edinburgh-2026.md": "a finished trip with gaps",
+    "orders/standing-desk.md": "an old order",
+    "travel/rome-2024.md": "a contradiction with neither side live",
+    "money/2024-spending.md": "the other side of that contradiction",
+    "people/sam.md": "nothing live, nothing thin"
+  }
+}

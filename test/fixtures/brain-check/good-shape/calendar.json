@@ -1,0 +1,6 @@
+[
+  { "title": "Dentist check-up, Brightsmile", "start": "2027-01-08T09:30", "end": "2027-01-08T10:00" },
+  { "title": "Car MOT, Fenton's Garage", "start": "2027-01-14T08:30", "end": "2027-01-14T09:30" },
+  { "title": "Lisbon", "start": "2027-02-12", "end": "2027-02-16", "allDay": true },
+  { "title": "Garden studio groundwork (Oakline)", "start": "2027-03-01", "end": "2027-03-06", "allDay": true }
+]

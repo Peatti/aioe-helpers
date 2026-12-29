@@ -11,13 +11,19 @@ Being built. What it is, and the tickets, are in [Peatti/aioe#157](https://githu
 
 Everything is kept in your brain, in the `helpers` branch, as [`DATA.md`](DATA.md) says: one note per suggestion, a record of each helper's last run, and the "Don't ask about" list, which is yours to edit. The page only shows for now: answering comes later.
 
+## Brain Check
+
+Brain Check's instructions are a skill, [`examples/library/skills/brain-check/`](examples/library/skills/brain-check/SKILL.md), for you to add to your AIOE library: copy the folder into `skills/` there (`~/aioe/library/skills/brain-check/`). The same skill does its scheduled run, which only writes suggestions, and works through its questions with you in a chat, one at a time, updating your notes as you answer. It asks only about what is live, thin and useful, and no suggestions is a good result. Its persona and daily task come later.
+
 ## Before the first run
 
 **Open Helpers once after installing it, before Brain Check's first run.** The first time it is opened it writes the empty "Don't ask about" note, so your brain holds the `helpers` branch; the AIOE won't start a run whose persona names a branch the brain doesn't hold, so a run before then is skipped.
 
 ## Checks
 
-`npm run check` runs every test (`node --test`: `test/helpers.test.js` for reading the notes, `test/page.test.js` for the app checks and the page, Node 22 or later, nothing to install). The tests that use the AIOE's apps test kit need Node 24 and a local AIOE checkout, `AIOE_HOME` or else `../AIOE` beside this folder, with its packages and Chromium installed ([the test kit's README](https://github.com/Peatti/aioe/blob/main/spec/apps/test-kit/README.md#5-from-an-apps-own-repository)). Without one they are skipped, saying why.
+`npm run check` runs every test (`node --test`: `test/helpers.test.js` for reading the notes, `test/page.test.js` for the app checks and the page, `test/brain-check.test.js` for the skill and its fixture brains, Node 22 or later, nothing to install). The tests that use the AIOE's apps test kit need Node 24 and a local AIOE checkout, `AIOE_HOME` or else `../AIOE` beside this folder, with its packages and Chromium installed ([the test kit's README](https://github.com/Peatti/aioe/blob/main/spec/apps/test-kit/README.md#5-from-an-apps-own-repository)). Without one they are skipped, saying why.
+
+**Trying Brain Check with a real model.** `node scripts/try-brain-check.js test/fixtures/brain-check/needs-you` runs the skill with Claude Code's `claude -p`, on Sonnet, as its scheduled run would be, on a made-up fixture brain and calendar (`scripts/fake-brain.js`), then says what it asked and skipped against the fixture's `expected.json`. `good-shape` is a brain that needs nothing. It costs a model run, so `npm run check` never runs it. The last results are in [`test/fixtures/brain-check/RESULTS.md`](test/fixtures/brain-check/RESULTS.md).
 
 ## Licence
 
