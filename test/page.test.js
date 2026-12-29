@@ -5,9 +5,10 @@
 // first time it is opened, never after. And the user's actions: answers sent in one message to the chat beside it,
 // filed only once the agent records them, kept when the chat couldn't change a note or its turn failed or was stopped;
 // Snooze and Dismiss, with "Don't ask about this topic"; History, and Put it back on a note changed since; and writes
-// held for review, declined or in conflict said so (A9, A18). The tests play the chat's agent, writing its notes and
-// sending its events. Made-up notes only. Without a checkout, or on a Node that can't run
-// TypeScript (use Node 24), they are skipped. Run with `npm test`.
+// held for review, declined or in conflict said so (A9, A18); and Work through it with me, on the Suggestions page and
+// beside Brain Check, with a topic and without, its message naming the skill, and the page keeping up as the chat
+// files. The tests play the chat's agent, writing its notes and sending its events. Made-up notes only. Without a
+// checkout, or on a Node that can't run TypeScript (use Node 24), they are skipped. Run with `npm test`.
 
 const { test } = require("node:test");
 const { existsSync, readFileSync, writeFileSync } = require("node:fs");
@@ -479,6 +480,82 @@ test("without post granted, Send can't be pressed, and says why", { skip, timeou
     await card(frame, "Mira").locator("textarea").fill("Books.");
     await poll(() => frame.locator("#send-note").innerText()).toContain("wasn't granted sending to its chats");
     expect(await frame.locator("#send").isDisabled()).toBe(true);
+    // Nor can Work through it with me, here or beside Brain Check.
+    expect(await frame.locator("#work .work-button").isDisabled()).toBe(true);
+    expect(await frame.locator("#work .note.warn").innerText()).toContain("wasn't granted sending to its chats");
+    await frame.getByRole("button", { name: "Helpers" }).click();
+    await poll(() => frame.locator("#helpers .work-button").isDisabled()).toBe(true);
     expect(host.record.posts).toEqual([]);
+  });
+});
+
+// ---- Work through it with me.
+
+test("Work through it with me, no topic: one message naming the skill starts a chat; suggestions it answers leave the page as it goes", { skip, timeout: 60_000 }, async () => {
+  const { startFakeHost, expect, poll } = await kit();
+  await closing(await startFakeHost({ app: APP, record: true, notes: answering() }), async (host) => {
+    const frame = host.frame;
+    await poll(() => questions(frame), { timeout: 10_000 }).toHaveLength(3);
+    const box = frame.locator("#work");
+    expect(await box.locator(".work-topic").inputValue()).toBe("");
+    await box.getByRole("button", { name: "Work through it with me" }).click();
+    await poll(() => host.record.posts.length).toBe(1);
+    // No chat was beside it, so the host started one; the message names the skill, and no topic.
+    expect(host.record.started).toHaveLength(1);
+    expect(host.record.posts[0].chat).toBe(host.record.started[0].chat);
+    expect(host.record.posts[0].text).toBe(H.workThroughMessage(""));
+    expect(host.record.posts[0].text).toContain("Use your brain-check skill");
+    expect(host.record.posts[0].text).toContain("examples/library/");
+    await poll(() => box.locator(".work-said").innerText()).toBe("Sent to the chat beside Helpers. Brain Check asks you there, one question at a time. This page keeps up as it updates your notes.");
+    // The app writes nothing itself, and nothing shows as being filed: the chat asks, and files what it is told.
+    expect(writes(host)).toEqual([]);
+    expect(await frame.locator("#suggestions .filing").count()).toBe(0);
+
+    // The chat asks about the Porto flight and files the answer: the page reads its notes again on the tool call.
+    agentWrites(host, PORTO, answeredNote("Which day is the Porto flight?", "The 15th.", "### `travel/porto.md`\n\nBefore:\n\n```\nFlying out on the 14th.\n```\n\nAfter:\n\n```\nFlying out on the 15th.\n```\n"));
+    await host.sendChatEvent(finished("call-1"));
+    await poll(() => questions(frame)).toEqual(["Is the boiler service still due in February?", "What does Mira like?"]);
+    await host.sendChatEvent({ kind: "turn_ended", stopReason: "end_turn" });
+
+    // A later turn, the next question: the boiler, and the page keeps up again.
+    agentWrites(host, BOILER, answeredNote("Is the boiler service still due in February?", "Still February.", ""));
+    await host.sendChatEvent(finished("call-2"));
+    await poll(() => questions(frame)).toEqual(["What does Mira like?"]);
+    await host.sendChatEvent({ kind: "turn_ended", stopReason: "end_turn" });
+
+    // Both are in History, with the old and new text of the note changed.
+    await frame.getByRole("button", { name: "History" }).click();
+    await poll(() => frame.locator("#history > li").count()).toBe(2);
+    expect(await pastCard(frame, "Porto").locator(".before pre").innerText()).toBe("Flying out on the 14th.");
+    expect(await pastCard(frame, "Porto").locator(".after pre").innerText()).toBe("Flying out on the 15th.");
+    expect(host.record.posts).toHaveLength(1);
+  });
+});
+
+test("Work through it with me, beside Brain Check with a topic: the topic goes in the message, into the chat already beside it", { skip, timeout: 60_000 }, async () => {
+  const { startFakeHost, expect, poll } = await kit();
+  await closing(await startFakeHost({ app: APP, record: true, notes: answering() }), async (host) => {
+    const frame = host.frame;
+    await poll(() => questions(frame), { timeout: 10_000 }).toHaveLength(3);
+    // Something sent first opens a chat beside it; the next message goes there, without another.
+    await card(frame, "Mira").locator("textarea").fill("Gardening books.");
+    await frame.getByRole("button", { name: "Send" }).click();
+    await poll(() => host.record.posts.length).toBe(1);
+
+    await frame.getByRole("button", { name: "Helpers" }).click();
+    const box = frame.locator("#helpers .helper", { hasText: "Brain Check" }).locator(".work");
+    await poll(() => box.count()).toBe(1);
+    await box.locator(".work-topic").fill("my van");
+    await box.getByRole("button", { name: "Work through it with me" }).click();
+    await poll(() => host.record.posts.length).toBe(2);
+    expect(host.record.started).toHaveLength(1);
+    expect(host.record.posts[1].chat).toBe(host.record.posts[0].chat);
+    expect(host.record.posts[1].text).toBe(H.workThroughMessage("my van"));
+    expect(host.record.posts[1].text).toContain('Ask about this first: "my van".');
+    await poll(() => box.locator(".work-said").innerText()).toBe('Sent to the chat beside Helpers, about "my van". Brain Check asks you there, one question at a time. This page keeps up as it updates your notes.');
+    expect(await box.locator(".work-topic").inputValue()).toBe("");
+    // Said only where it was pressed.
+    await frame.getByRole("button", { name: "Suggestions" }).click();
+    expect(await frame.locator("#work .work-said").count()).toBe(0);
   });
 });

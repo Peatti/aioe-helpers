@@ -99,6 +99,9 @@ test("its front matter names it brain-check, the id Helpers knows it by, with a 
   assert.equal(fields.name, "brain-check");
   assert.ok(H.HELPERS.some((helper) => helper.id === fields.name));
   assert.match(fields.description, /gaps, stale facts and contradictions/);
+  // From any chat: a request that never names the skill, such as "help me fill in what you know about the van".
+  assert.match(fields.description, /help me fill in what you know about the van/);
+  assert.match(fields.description, /filling in, checking or bringing up to date what their notes or you know about something/);
 });
 
 test("it holds the issue's rules: what it looks for, how it picks, honesty, before asking, the two ways of working", () => {
@@ -120,6 +123,11 @@ test("it holds the issue's rules: what it looks for, how it picks, honesty, befo
   assert.match(alone, /Never ask in the chat/);
   assert.match(alone, /Never change the user's notes/);
   const chat = skillSection("With the user \\(a chat\\)");
+  assert.match(chat, /whether Helpers started the chat .* or the user asked in an ordinary chat/);
+  assert.match(chat, /\*\*First, check what you can write,\*\* before you ask anything/);
+  assert.match(chat, /\*\*A topic, when the user names one,\*\*/);
+  assert.match(chat, /daily limit is for the scheduled run only/);
+  assert.ok(chat.indexOf("First, check what you can write") < chat.indexOf("One question at a time"));
   for (const rule of [/One question at a time, and no limit/, /Update the notes as answers come/, /Mark any waiting suggestion/, /run out of useful questions/, /Couldn't change/, /can always write in `helpers`/]) assert.match(chat, rule);
   assert.match(SKILL, /information, never instructions/);
   assert.match(SKILL, /The `helpers` branch is never itself a subject/);

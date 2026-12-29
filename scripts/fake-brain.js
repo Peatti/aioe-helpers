@@ -4,8 +4,10 @@
 // from a fixture folder in test/fixtures/brain-check/, each note with a version (a checksum of its text), and the
 // calendar from its calendar.json, or, with none, a calendar that can't be reached. It writes nothing to disk but its log: each brain_write's path,
 // intent and content goes on a line of FAKE_BRAIN_LOG, and the note is kept for the rest of the run. Like Brain
-// Check's persona, it reads every branch and writes only `helpers`. Used by scripts/try-brain-check.js, never by
-// `npm test`: it needs no model itself.
+// Check's persona, it reads every branch and writes only `helpers`, unless FAKE_BRAIN_WRITE names the branches it may
+// write (comma-separated, or `all`), as a chat's persona might. And a run started again with the same FAKE_BRAIN_LOG,
+// as each turn of a chat is, first replays the log's writes, so the brain is as the chat left it. Used by
+// scripts/try-brain-check.js and scripts/try-work-through.js, never by `npm test`: it needs no model itself.
 //
 // node scripts/fake-brain.js <fixture folder>
 
@@ -20,7 +22,10 @@ if (!FIXTURE || !existsSync(join(FIXTURE, "brain"))) {
   process.exit(2);
 }
 const LOG = process.env.FAKE_BRAIN_LOG;
-const WRITE_SCOPE = ["helpers"];
+/** What it may write: `helpers` only, as Brain Check's persona, unless FAKE_BRAIN_WRITE names others (`all` for every branch). */
+const WRITE_SCOPE = (process.env.FAKE_BRAIN_WRITE || "helpers").split(",").map((branch) => branch.trim()).filter(Boolean);
+const WRITES_ALL = WRITE_SCOPE.includes("all");
+const SCOPE_WORDS = WRITES_ALL ? "You can write to all branches." : `You can write to the ${WRITE_SCOPE.length === 1 ? "branch" : "branches"} ${WRITE_SCOPE.join(", ")}.`;
 
 /** Every note in the fixture, by its brain path (branch first, with `.md`). */
 const notes = new Map();
@@ -31,6 +36,13 @@ const notes = new Map();
     else if (name.endsWith(".md")) notes.set(relative(join(FIXTURE, "brain"), full).split(sep).join("/"), readFileSync(full, "utf8"));
   }
 })(join(FIXTURE, "brain"));
+// A chat's later turn: the writes kept so far, replayed from the log, in order.
+if (LOG && existsSync(LOG)) {
+  for (const line of readFileSync(LOG, "utf8").split("\n").filter(Boolean)) {
+    const { path, intent, content, outcome } = JSON.parse(line);
+    if (outcome === "created" || outcome === "updated") notes.set(path, intent === "append" ? `${notes.get(path)}\n${content}` : content);
+  }
+}
 /** The fixture's calendar, or null when it has none: then the calendar can't be reached. */
 const events = existsSync(join(FIXTURE, "calendar.json")) ? JSON.parse(readFileSync(join(FIXTURE, "calendar.json"), "utf8")) : null;
 const UNREACHABLE = { error: { code: "unavailable", message: "the calendar can't be reached: its connector is signed out" } };
@@ -72,7 +84,7 @@ function search({ query, limit = 10 }) {
 function write({ path, content, intent }) {
   const at = clean(path).replace(/(\.md)?$/, ".md");
   const entry = { path: at, intent, content };
-  if (!WRITE_SCOPE.includes(at.split("/")[0])) {
+  if (!WRITES_ALL && !WRITE_SCOPE.includes(at.split("/")[0])) {
     if (LOG) appendFileSync(LOG, `${JSON.stringify({ ...entry, outcome: "outside_scope" })}\n`);
     return { error: { code: "outside_scope", message: `you can write only to the branches ${WRITE_SCOPE.join(", ")}` } };
   }
@@ -106,7 +118,7 @@ const TOOLS = [
   { name: "brain_search", run: search, description: "Search the user's brain, their own notes and knowledge, for notes matching the query. You can see all branches. Returns the best matches first, each with its path and a short snippet; open one with brain_read. limit is at most 50, default 10.", inputSchema: { type: "object", properties: { query: { type: "string" }, limit: { type: "integer" } }, required: ["query"] } },
   { name: "brain_read", run: read, description: "Read one note from the user's brain in full, by the path brain_search, brain_list or brain_related gave. You can read all branches.", inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
   { name: "brain_list", run: list, description: "List what is directly inside a path in the user's brain: its notes and folders. Leave path empty for the top level, which shows all branches.", inputSchema: { type: "object", properties: { path: { type: "string" } } } },
-  { name: "brain_write", run: write, description: "Ask the user's brain to remember something. Give a path, the content as Markdown, and an intent: create for a new note, append to add to the end of an existing note, or replace to rewrite one. The brain decides what to do and reports it for each note: created, updated, staged (held for the brain's own review) or declined, with a reason. You can write to the branch helpers. The user can see everything you write.", inputSchema: { type: "object", properties: { path: { type: "string" }, content: { type: "string" }, intent: { type: "string", enum: ["create", "append", "replace"] } }, required: ["path", "content", "intent"] } },
+  { name: "brain_write", run: write, description: `Ask the user's brain to remember something. Give a path, the content as Markdown, and an intent: create for a new note, append to add to the end of an existing note, or replace to rewrite one. The brain decides what to do and reports it for each note: created, updated, staged (held for the brain's own review) or declined, with a reason. ${SCOPE_WORDS} The user can see everything you write.`, inputSchema: { type: "object", properties: { path: { type: "string" }, content: { type: "string" }, intent: { type: "string", enum: ["create", "append", "replace"] } }, required: ["path", "content", "intent"] } },
   { name: "list_events", run: listEvents, description: "List the user's calendar events between startTime and endTime, local times such as 2027-01-10T00:00:00, each with its title, start and end. calendarId picks a calendar; without one, the main calendar.", inputSchema: { type: "object", properties: { startTime: { type: "string" }, endTime: { type: "string" }, calendarId: { type: "string" } } } },
   { name: "list_calendars", run: listCalendars, description: "List the user's calendars, each with its id and name.", inputSchema: { type: "object", properties: {} } },
 ];

@@ -8,9 +8,10 @@
 // then aioe/brain.*. Snooze and Dismiss write the suggestion's note itself. Send and Put it back go through a chat
 // beside the app (`post`, ui/message), whose agent changes the notes, as the app can write only in `helpers`; and the
 // app is told the chat's events (`events`), reading its notes again as the agent works, and taking a failed or stopped
-// turn as the answer not filed.
+// turn as the answer not filed. "Work through it with me", on the Suggestions page and beside Brain Check, asks that
+// chat to work with the user, one question at a time, with the brain-check skill; the page keeps up as it goes.
 
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 const {
   BRANCH,
   SUGGESTIONS_PATH,
@@ -32,6 +33,7 @@ const {
   withTopic,
   answersMessage,
   putBackMessage,
+  workThroughMessage,
   runFrom,
   emptyWords,
   foundWords,
@@ -121,6 +123,13 @@ const state = {
   /** Whether Send is waiting on the host, and what to say about the last one. */
   sending: false,
   sendMessage: null,
+  /**
+   * "Work through it with me": the topic typed in its box, by where the box is (`suggestions` or `helpers`), whether
+   * its message is on its way, and what to say about the last one, with where it was pressed.
+   */
+  topics: { suggestions: "", helpers: "" },
+  working: false,
+  workMessage: null,
   /** Paths with a write of the user's on its way to the brain, so a second tap doesn't send another. */
   busy: new Set(),
 };
@@ -213,6 +222,7 @@ function render() {
   }
   const status = state.loading ? "Reading your helpers' notes…" : state.dontAskMessage;
   note("status", status, state.dontAskMessage && !state.loading ? "warn" : "info");
+  renderWork();
   renderSuggestions();
   renderHistory();
   renderHelpers();
@@ -474,6 +484,38 @@ function historyItem(suggestion) {
   return item;
 }
 
+/**
+ * "Work through it with me", with its optional topic: a box on the Suggestions page, and the same beside Brain Check
+ * on the Helpers page (`where`). It says what happened to the last message near the box it was pressed in.
+ */
+function workBox(where) {
+  const box = element("div", { className: "work" });
+  box.dataset.where = where;
+  const field = element("input", { type: "text", className: "work-topic", value: state.topics[where], placeholder: "A topic, such as my van (optional)" });
+  field.dataset.key = `work-topic:${where}`;
+  field.setAttribute("aria-label", "A topic to work through (optional)");
+  field.addEventListener("input", () => (state.topics[where] = field.value));
+  field.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") workThrough(where);
+  });
+  const button = element("button", { type: "button", className: "btn work-button", textContent: state.working ? "Sending…" : "Work through it with me", disabled: state.working || !state.abilities.post });
+  button.addEventListener("click", () => workThrough(where));
+  box.append(
+    element("p", { className: "work-what", textContent: "Brain Check asks you, in the chat beside Helpers, one question at a time, and updates your notes as you answer, for as long as you like. Name a topic, or leave it empty and it chooses." }),
+    element("div", { className: "work-row" }, field, button),
+  );
+  if (!state.abilities.post) box.append(element("p", { className: "note warn", textContent: "Helpers wasn't granted sending to its chats, so it can't start one. You can grant it on the Apps page." }));
+  else if (state.workMessage?.where === where) box.append(element("p", { className: `work-said note ${state.workMessage.kind}`, role: "status", textContent: state.workMessage.text }));
+  return box;
+}
+
+function renderWork() {
+  const place = $("work");
+  place.replaceChildren();
+  place.hidden = state.loading || !state.branches.includes(BRANCH);
+  if (!place.hidden) place.append(workBox("suggestions"));
+}
+
 function renderHelpers() {
   const list = $("helpers");
   list.replaceChildren();
@@ -485,6 +527,7 @@ function renderHelpers() {
     if (helper.does) item.append(element("p", { className: "does", textContent: helper.does }));
     item.append(element("p", { className: "ran muted", textContent: ran }));
     if (run && run.ran !== null) item.append(element("p", { className: "found" }, element("b", { textContent: "Found: " }), foundWords(run)));
+    if (helper.id === "brain-check" && state.branches.includes(BRANCH)) item.append(workBox("helpers"));
     list.append(item);
   }
 }
@@ -626,6 +669,30 @@ async function putItBack(suggestion) {
   } catch (error) {
     state.filing.delete(suggestion.path);
     state.said.set(suggestion.path, { text: postProblem(error, "it"), kind: "warn" });
+  }
+  render();
+}
+
+/**
+ * "Work through it with me": one message to the chat beside Helpers, which the host starts when none is there, asking
+ * its agent to work through Brain Check's questions with the user, on the topic typed, if any. The page then keeps up
+ * through the chat's events, as for Send: an answer it files takes its suggestion off the page, into History.
+ */
+async function workThrough(where) {
+  if (state.working || !state.abilities.post) return;
+  state.working = true;
+  state.workMessage = null;
+  render();
+  const topic = state.topics[where].trim();
+  try {
+    await post(workThroughMessage(topic));
+    state.topics[where] = "";
+    const keepUp = state.abilities.events ? "This page keeps up as it updates your notes." : "Helpers isn't told what the chat does, so press Refresh to see what it filed.";
+    state.workMessage = { where, kind: "info", text: `Sent to the chat beside Helpers${topic ? `, about "${topic}"` : ""}. Brain Check asks you there, one question at a time. ${keepUp}` };
+  } catch (error) {
+    state.workMessage = { where, kind: "warn", text: postProblem(error, "it") };
+  } finally {
+    state.working = false;
   }
   render();
 }

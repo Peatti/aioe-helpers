@@ -320,6 +320,34 @@ test("Put it back's message: each changed note, never over a change since, and w
   ]) assert.ok(text.includes(part), part);
 });
 
+test("Work through it's message: the skill named, what to do without it, the topic or the helper's choice, and the rules", () => {
+  const plain = H.workThroughMessage("");
+  const van = H.workThroughMessage("  my   van ");
+  for (const text of [plain, van]) {
+    for (const part of [
+      "brain-check skill",
+      "If you don't have it, say so",
+      "examples/library/skills/brain-check/",
+      "stop there",
+      "`brain_write`",
+      "If you can't write in my notes outside `helpers`, tell me so first",
+      "one question at a time",
+      "There is no daily limit",
+      "My answer is my approval",
+      "`state: answered`",
+      "`## Changes`",
+      "`## Couldn't change`",
+      "When you have no useful questions left, say so",
+    ]) assert.ok(text.includes(part), part);
+  }
+  assert.ok(van.includes('Ask about this first: "my van".'));
+  assert.ok(!plain.includes("Ask about this first"));
+  assert.ok(plain.includes("I haven't named a topic: you choose"));
+  assert.equal(H.workThroughMessage(undefined), plain);
+  // The write check comes before any question.
+  assert.ok(plain.indexOf("Before you ask anything") < plain.indexOf("one question at a time"));
+});
+
 test("History: answered and dismissed, newest decided first; waiting and snoozed aren't there", () => {
   const notes = [
     read({ title: "Waiting?" }),

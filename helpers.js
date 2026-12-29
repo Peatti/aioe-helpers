@@ -1,8 +1,9 @@
 // Helpers' reading and writing, as DATA.md lays it out: the suggestion notes in `helpers/suggestions/`, the record of
 // each helper's last run in `helpers/runs/`, and the "Don't ask about" note. Every reader is lenient: it never throws,
 // and what it can't read is left out. Which waiting suggestions show, in what order, and what the page says when there
-// are none are decided here too, as are History, the notes Snooze and Dismiss write, and the messages Send and Put it
-// back pass to the chat beside the app. No host protocol and no screen here, so Node can test it (test/helpers.test.js).
+// are none are decided here too, as are History, the notes Snooze and Dismiss write, and the messages Send, Put it back
+// and "Work through it with me" pass to the chat beside the app. No host protocol and no screen here, so Node can test
+// it (test/helpers.test.js).
 // A classic script, not a module: the app's frame has an origin of its own, and module scripts would need CORS from
 // the host.
 
@@ -551,6 +552,30 @@
     ].join("\n\n");
   }
 
+  /**
+   * The message "Work through it with me" passes to the chat beside Helpers: work with the user, in that chat, with the
+   * `brain-check` skill, one question at a time, for as long as they like, on `topic` when they named one (such as "my
+   * van"), else on what the helper picks. Helpers can't see the chat's persona or its skills, so the agent checks both:
+   * without the skill it says so and where to add it from, and stops; unable to write in the user's notes, it says so
+   * before asking anything.
+   */
+  function workThroughMessage(topic) {
+    const about = tidy(topic);
+    return [
+      `Work through Brain Check's questions with me, here in this chat, from Helpers. Use your ${SKILL} skill, with me. If you don't have it, say so, and tell me to add it to my AIOE library from the Helpers app's \`examples/library/\` (copy the folder \`${SKILL_FOLDER}\` into \`skills/\` in my library), and stop there: don't start without it.`,
+      about
+        ? `Ask about this first: "${about}". Stay on it until you have nothing useful left to ask about it, then tell me, and ask whether I'd like to go on to something else.`
+        : "I haven't named a topic: you choose, the most useful first.",
+      [
+        "- Before you ask anything, look at which branches your `brain_write` tool says you can write. If you can't write in my notes outside `helpers`, tell me so first: my answers can then be kept only on Helpers' suggestion notes, not put in the notes they are about, and a persona that can write there would file them.",
+        "- Ask one question at a time, and wait for my answer before the next. There is no daily limit here: carry on for as long as I like.",
+        "- My answer is my approval: update the notes it settles straight away, without asking me again, and tell me what you changed.",
+        "- When an answer settles a waiting suggestion, mark it answered on its note, as Helpers' DATA.md says: `state: answered`, `answered`, `## Answer` and `## Changes`, each note's text before and after, or `## Couldn't change` for a note you couldn't change, and why.",
+        "- When you have no useful questions left, say so plainly. Don't ask for the sake of it.",
+      ].join("\n"),
+    ].join("\n\n");
+  }
+
   // ---- Runs.
 
   /**
@@ -648,6 +673,7 @@
     withTopic,
     answersMessage,
     putBackMessage,
+    workThroughMessage,
     runFrom,
     lastRan,
     emptyWords,

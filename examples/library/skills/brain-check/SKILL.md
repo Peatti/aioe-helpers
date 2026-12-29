@@ -1,6 +1,6 @@
 ---
 name: brain-check
-description: Brain Check, a helper of the Helpers app. Looks through the user's brain and calendar for gaps, stale facts and contradictions in what is live now, and asks about only those an agent would do better knowing. Use it for Brain Check's scheduled run, or when the user asks to check their brain or work through Brain Check's questions in a chat.
+description: Brain Check, a helper of the Helpers app. Looks through the user's brain (their notes) and calendar for gaps, stale facts and contradictions in what is live now, and asks about only those an agent would do better knowing, one question at a time, updating the notes as the user answers. Use it for Brain Check's scheduled run; when the user wants help filling in, checking or bringing up to date what their notes or you know about something, such as "help me fill in what you know about the van", "what's missing from my notes on the Lisbon trip?" or "ask me what you need to know"; or to work through Helpers' questions in a chat.
 license: MIT
 ---
 # Brain Check
@@ -94,11 +94,15 @@ Work in this order:
 
 ## With the user (a chat)
 
-- **One question at a time, and no limit.** Ask the most useful first. Wait for the answer before the next.
+This is the same whether Helpers started the chat ("Work through it with me") or the user asked in an ordinary chat, such as "help me fill in what you know about the van".
+
+- **First, check what you can write,** before you ask anything. Your `brain_write` tool says which branches you can write. If you can't write in the user's notes outside `helpers`, or can't write at all, tell the user so before your first question: their answers can't go into the notes they are about in this chat (with `helpers` only, they are kept on Helpers' suggestion notes, under `## Couldn't change`), and a persona that can write there would file them. Then ask whether they still want to go on.
+- **A topic, when the user names one,** such as "my van": ask about it first, looking at what the brain and the calendar say about it, and stay on it until you have nothing useful left to ask about it. Then say so, and ask whether they would like to go on to something else. With no topic, you choose: the most useful first, as "How you pick" says.
+- **One question at a time, and no limit.** The daily limit is for the scheduled run only. One question means one question mark in your message: it may ask for two linked facts, such as when the insurance renews and with whom, but never two questions in a row. Ask the most useful first. Wait for the answer before the next.
 - **A waiting suggestion is a question too.** You may ask the user one that is waiting, instead of a new one.
 - **Update the notes as answers come.** The user's answer is their approval: change the notes it settles straight away, then tell the user what you changed.
-- **Mark any waiting suggestion an answer settles.** On its note, set `state: answered` and `answered` to the time, and add its `## Answer` and `## Changes` (each changed note, before and after), as `DATA.md` says. The `## Changes` are what the user sees in History, so leave none out.
-- **When you can't change a note,** because this chat's persona can't write there, say so to the user, and write on the suggestion's note, under `## Couldn't change`, which note and why. Keep the answer. A chat of the Helpers app can always write in `helpers`, so the suggestion's note can always be written there. When there is no suggestion's note yet for this question (you asked it new in the chat), write one, already answered, so the answer is kept.
+- **Mark any waiting suggestion an answer settles.** On its note, set `state: answered` and `answered` to the time, and add its `## Answer` and `## Changes` (each changed note, before and after), as `DATA.md` says. The `## Changes` are what the user sees in History, so leave none out, and keep to their shape, which Helpers reads: for each changed note, a `### ` heading with its path in backticks, then `Before:` and `After:`, each followed by the note's whole text in a fenced block (a new note has no `Before:`). Not a summary of the change.
+- **When you can't change a note,** because this chat's persona can't write there, say so to the user, and write on the suggestion's note, under `## Couldn't change`, which note and why. Keep the answer. A chat of the Helpers app can always write in `helpers`, so the suggestion's note can always be written there. When there is no suggestion's note yet for this question (you asked it new in the chat), write one, waiting, with the answer and `## Couldn't change`, so the answer is kept.
 - **Say plainly when you have run out of useful questions.** "That's all I can find that would help." Carry on only if the user wants to, and then still keep to the honesty rule: if you can't say what would get better, say that instead of asking.
 - **If the user says to stop asking about a topic,** don't add it to the "Don't ask about" list: tell them how (see "Before you ask").
 
