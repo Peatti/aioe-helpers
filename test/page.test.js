@@ -2,8 +2,8 @@
 // its packages and Chromium installed): it passes the app checks, and in the kit's fake host, which runs its page in
 // headless Chromium as the shell would, it shows the waiting suggestions most useful first and nothing else, says
 // plainly when no helper has run and when one ran and found nothing, and writes the empty "Don't ask about" note the
-// first time it is opened, never after. And the user's actions: answers sent in one message to the chat beside it,
-// filed only once the agent records them, kept when the chat couldn't change a note or its turn failed or was stopped;
+// first time it is opened, never after. And the user's actions: each suggestion's own Send, to a chat Helpers started
+// itself, never Brain Check's run chat, waiting while that chat's turn runs, filed only once the agent records them, kept when the chat couldn't change a note or its turn failed or was stopped;
 // Snooze and Dismiss, with "Don't ask about this topic"; History, and Put it back on a note changed since; and writes
 // held for review, declined or in conflict said so (A9, A18); and Work through it with me, on the Suggestions page and
 // beside Brain Check, with a topic and without, its message naming the skill, and the page keeping up as the chat
@@ -49,7 +49,9 @@ const runNote = (ran, asked, found) => `---\ntitle: "Brain Check"\nhelper: brain
 const DONT_ASK = { "helpers/dont-ask-about.md": H.DONT_ASK_NOTE };
 
 const questions = (frame) => frame.locator("#suggestions .question").allInnerTexts();
-const writes = (host) => host.brainCalls().filter((call) => call.tool === "write");
+/** The app's writes, but for its chats note, which the tests about where a message goes look at on their own. */
+const writes = (host) => host.brainCalls().filter((call) => call.tool === "write" && call.arguments.path !== H.CHATS_PATH);
+const chatsNoted = (host) => (existsSync(join(host.notes, `${H.CHATS_PATH}.md`)) ? H.chatsFrom(readFileSync(join(host.notes, `${H.CHATS_PATH}.md`), "utf8")) : []);
 
 async function closing(host, run) {
   try {
@@ -70,17 +72,17 @@ test("fits the apps spec: every app check it can be given passes, none fails", {
   const { rows } = await runAppCheck({ app: APP });
   expect(fits(rows), JSON.stringify(rows, null, 2)).toBe(true);
   expect(rows.filter((row) => row.result === "fail" || row.result === "invalid").map((row) => row.id)).toEqual([]);
-  // It calls no connector: K7 and K8 have nothing to check.
-  expect(rows.filter((row) => row.result !== "pass").map((row) => row.id)).toEqual(["K7", "K8"]);
+  // It calls no connector: K8 has nothing to check.
+  expect(rows.filter((row) => row.result !== "pass").map((row) => row.id)).toEqual(["K8"]);
 });
 
 test("no notes at all: no helper has run yet, said so, and the first open writes the empty 'Don't ask about' note", { skip, timeout: 60_000 }, async () => {
   const { startFakeHost, expect, poll } = await kit();
   await closing(await startFakeHost({ app: APP, record: true, notes: {} }), async (host) => {
-    // What it asks for: its one branch, no other, and only the chat's events and posting.
-    expect(host.manifest).toMatchObject({ name: "helpers", title: "Helpers", branches: ["helpers"], chat: { events: {}, post: {} } });
+    // What it asks for: its one branch, no other, and only the chat's events, posting and managing its own chats.
+    expect(host.manifest).toMatchObject({ name: "helpers", title: "Helpers", branches: ["helpers"], chat: { events: {}, post: {}, chats: {} } });
     expect(host.manifest.reads ?? []).toEqual([]);
-    expect(Object.keys(host.manifest.chat).sort()).toEqual(["events", "post"]);
+    expect(Object.keys(host.manifest.chat).sort()).toEqual(["chats", "events", "post"]);
     expect(host.manifest.connectors ?? []).toEqual([]);
 
     const frame = host.frame;
@@ -246,40 +248,52 @@ const answering = () => ({
 const answeredNote = (title, answer, changes) =>
   suggestion({ title, state: "answered", answered: new Date().toISOString(), after: `\n## Answer\n\n${answer}\n\n## Changes\n\n${changes}` });
 
-test("Send with several answers: a reply tapped and one typed go in one message; each is filed only once the agent records it", { skip, timeout: 60_000 }, async () => {
+const sendOn = (frame, question) => card(frame, question).getByRole("button", { name: /^Send your answer/ });
+/** The fake host's chats, with one's turn running or not, as the engine would list them. */
+const turnRunning = (host, chat, running) => host.updateChats(host.chats().map((each) => ({ ...each, turnRunning: each.id === chat ? running : each.turnRunning })));
+
+test("each suggestion has its own Send: one answer per press, filed only once the agent records it; one pressed mid-turn waits for the turn", { skip, timeout: 60_000 }, async () => {
   const { startFakeHost, expect, poll } = await kit();
   await closing(await startFakeHost({ app: APP, record: true, notes: answering() }), async (host) => {
     const frame = host.frame;
     await poll(() => questions(frame), { timeout: 10_000 }).toHaveLength(3);
-    expect(await frame.locator("#send-bar").isVisible()).toBe(false);
+    // A Send on every card, pressed only once there is an answer to send.
+    expect(await frame.locator("#suggestions .send").count()).toBe(3);
+    expect(await sendOn(frame, "boiler").isDisabled()).toBe(true);
 
     await card(frame, "boiler").getByRole("button", { name: "It moved" }).click();
     expect(await card(frame, "boiler").locator("textarea").inputValue()).toBe("It moved");
     await card(frame, "boiler").locator("textarea").fill("It moved to March, with Hollis Heating.");
     await card(frame, "Porto").locator("textarea").fill("The 15th.");
-    await poll(() => frame.locator("#send-count").innerText()).toBe("2 answers ready to send.");
+    expect(await sendOn(frame, "boiler").isDisabled()).toBe(false);
     // Nothing is sent, or written, until Send.
     expect(host.record.posts).toEqual([]);
     expect(writes(host)).toEqual([]);
 
-    await frame.getByRole("button", { name: "Send 2 answers" }).click();
+    await sendOn(frame, "boiler").click();
     await poll(() => host.record.posts.length).toBe(1);
     const [sent] = host.record.posts;
-    // No chat was beside it, so the host started one, and the message went there.
+    // No chat was beside it, so the host started one, and the message went there, with only the boiler's answer.
     expect(host.record.started).toHaveLength(1);
     expect(sent.chat).toBe(host.record.started[0].chat);
-    expect(sent.text).toBe(
-      H.answersMessage([
-        { path: "helpers/suggestions/porto", question: "Which day is the Porto flight?", answer: "The 15th." },
-        { path: "helpers/suggestions/boiler", question: "Is the boiler service still due in February?", answer: "It moved to March, with Hollis Heating." },
-      ]),
-    );
-    // The app writes nothing itself: the chat's agent does.
+    expect(sent.text).toBe(H.answersMessage([{ path: "helpers/suggestions/boiler", question: "Is the boiler service still due in February?", answer: "It moved to March, with Hollis Heating." }]));
+    // Helpers notes the chat it started, to send to again; the app writes nothing else itself: the chat's agent does.
+    await poll(() => chatsNoted(host)).toEqual([sent.chat]);
     expect(writes(host)).toEqual([]);
-    await poll(() => frame.locator("#suggestions .filing").count()).toBe(2);
-    expect(await card(frame, "Porto").locator(".filing").innerText()).toBe("Being filed: The 15th.");
-    expect(await card(frame, "Porto").locator("textarea").count()).toBe(0);
-    expect(await frame.locator("#send-count").isVisible()).toBe(false);
+    await poll(() => card(frame, "boiler").locator(".filing").innerText()).toBe("Being filed: It moved to March, with Hollis Heating.");
+    expect(await card(frame, "Porto").locator("textarea").inputValue()).toBe("The 15th.");
+
+    // Porto's Send while the chat's turn runs: it waits, then goes to the same chat once the turn is over.
+    await turnRunning(host, sent.chat, true);
+    await sendOn(frame, "Porto").click();
+    await poll(() => card(frame, "Porto").locator(".queued").innerText()).toBe("Waiting for the chat to finish its turn: The 15th.");
+    expect(host.record.posts).toHaveLength(1);
+    await turnRunning(host, sent.chat, false);
+    await poll(() => host.record.posts.length).toBe(2);
+    expect(host.record.posts[1].chat).toBe(sent.chat);
+    expect(host.record.posts[1].text).toBe(H.answersMessage([{ path: "helpers/suggestions/porto", question: "Which day is the Porto flight?", answer: "The 15th." }]));
+    expect(host.record.started).toHaveLength(1);
+    await poll(() => card(frame, "Porto").locator(".filing").innerText()).toBe("Being filed: The 15th.");
 
     // The agent changes a note and records the boiler answer; a finished tool call has the page read it again.
     agentWrites(host, BOILER, answeredNote("Is the boiler service still due in February?", "It moved to March, with Hollis Heating.", "### `home/boiler.md`\n\nBefore:\n\n```markdown\nServiced each February.\n```\n\nAfter:\n\n```markdown\nServiced each March by Hollis Heating.\n```\n"));
@@ -303,13 +317,69 @@ test("Send with several answers: a reply tapped and one typed go in one message;
   });
 });
 
+test("Send never goes to a chat Helpers didn't start, such as Brain Check's run: it puts its own beside it, or starts one", { skip, timeout: 60_000 }, async () => {
+  const { startFakeHost, expect, poll } = await kit();
+  const at = (minute) => `2026-12-29T17:0${minute}:00.000Z`;
+  const chat = (id, minute, status = "open") => ({ id, name: null, status, turnRunning: false, openRequests: 0, startedAt: at(minute), lastActiveAt: at(minute) });
+  // Brain Check's run chat is beside it, and Helpers has started no chat: it puts none beside it, so the host starts one.
+  await closing(await startFakeHost({ app: APP, record: true, notes: answering(), chat: { sessionId: "run-1" } }), async (host) => {
+    const frame = host.frame;
+    await poll(() => questions(frame), { timeout: 10_000 }).toHaveLength(3);
+    await card(frame, "Mira").locator("textarea").fill("Gardening books.");
+    await sendOn(frame, "Mira").click();
+    await poll(() => host.record.posts.length).toBe(1);
+    expect(host.record.shows.map((show) => show.chat)).toEqual([null]);
+    expect(host.record.started).toHaveLength(1);
+    expect(host.record.posts[0].chat).toBe(host.record.started[0].chat);
+    expect(host.record.posts[0].chat).not.toBe("run-1");
+    await poll(() => chatsNoted(host)).toEqual([host.record.started[0].chat]);
+  });
+  // A later open: its newest open chat on the note goes beside it, not the run, nor a closed one; no new chat.
+  const noted = { ...answering(), [`${H.CHATS_PATH}.md`]: H.withChat(H.withChat(H.withChat(null, "helpers-old"), "helpers-1"), "helpers-2") };
+  const chats = [chat("helpers-old", 1), chat("helpers-1", 2), chat("helpers-2", 3, "closed"), chat("run-1", 4)];
+  await closing(await startFakeHost({ app: APP, record: true, notes: noted, chats, chat: { sessionId: "run-1" } }), async (host) => {
+    const frame = host.frame;
+    await poll(() => questions(frame), { timeout: 10_000 }).toHaveLength(3);
+    await card(frame, "Porto").locator("textarea").fill("The 15th.");
+    await sendOn(frame, "Porto").click();
+    await poll(() => host.record.posts.length).toBe(1);
+    expect(host.record.shows.map((show) => show.chat)).toEqual(["helpers-1"]);
+    expect(host.record.started).toEqual([]);
+    expect(host.record.posts[0].chat).toBe("helpers-1");
+    // Already on the note: not written again.
+    expect(host.brainCalls().filter((call) => call.tool === "write" && call.arguments.path === H.CHATS_PATH)).toEqual([]);
+
+    // With it beside it already, the next Send goes straight there.
+    await card(frame, "Mira").locator("textarea").fill("Gardening books.");
+    await sendOn(frame, "Mira").click();
+    await poll(() => host.record.posts.length).toBe(2);
+    expect(host.record.posts[1].chat).toBe("helpers-1");
+    expect(host.record.shows).toHaveLength(1);
+  });
+});
+
+test("without chats granted, Send goes to the chat beside it, as before, and the page says it may not change the notes", { skip, timeout: 60_000 }, async () => {
+  const { startFakeHost, expect, poll } = await kit();
+  await closing(await startFakeHost({ app: APP, record: true, notes: answering(), chatAbilities: ["events", "post"], chat: { sessionId: "run-1" } }), async (host) => {
+    const frame = host.frame;
+    await poll(() => questions(frame), { timeout: 10_000 }).toHaveLength(3);
+    await poll(() => frame.locator("#send-note").innerText()).toContain("wasn't granted managing its chats");
+    await card(frame, "Mira").locator("textarea").fill("Gardening books.");
+    await sendOn(frame, "Mira").click();
+    await poll(() => host.record.posts.length).toBe(1);
+    expect(host.record.posts[0].chat).toBe("run-1");
+    expect(host.record.started).toEqual([]);
+    expect(chatsNoted(host)).toEqual([]);
+  });
+});
+
 test("a persona that can't write: the agent says why on the suggestion's note; it stays waiting, the answer kept, the why shown", { skip, timeout: 60_000 }, async () => {
   const { startFakeHost, expect, poll } = await kit();
   await closing(await startFakeHost({ app: APP, record: true, notes: answering() }), async (host) => {
     const frame = host.frame;
     await poll(() => questions(frame), { timeout: 10_000 }).toHaveLength(3);
     await card(frame, "Mira").locator("textarea").fill("Gardening books.");
-    await frame.getByRole("button", { name: "Send" }).click();
+    await sendOn(frame, "Mira").click();
     await poll(() => card(frame, "Mira").locator(".filing").count()).toBe(1);
 
     const why = "`people/mira.md`: this chat's persona can't write in `people`, so Mira's note doesn't say it yet.";
@@ -319,10 +389,10 @@ test("a persona that can't write: the agent says why on the suggestion's note; i
     await poll(() => card(frame, "Mira").locator(".couldnt li").allInnerTexts()).toEqual([why]);
     expect(await card(frame, "Mira").locator(".filing").count()).toBe(0);
     expect(await card(frame, "Mira").locator("textarea").inputValue()).toBe("Gardening books.");
-    expect(await frame.locator("#send-count").innerText()).toBe("1 answer ready to send.");
+    expect(await sendOn(frame, "Mira").isDisabled()).toBe(false);
     expect(await questions(frame)).toContain("What does Mira like?");
     // Sent again, it goes as it was kept.
-    await frame.getByRole("button", { name: "Send" }).click();
+    await sendOn(frame, "Mira").click();
     await poll(() => host.record.posts.length).toBe(2);
     expect(host.record.posts[1].text).toContain("My answer: Gardening books.");
     // The persona still can't write: the agent writes the same why, which leaves the note as it was; once the turn
@@ -341,7 +411,7 @@ test("a stopped turn, or a failed one, leaves the answer kept and able to be sen
     const frame = host.frame;
     await poll(() => questions(frame), { timeout: 10_000 }).toHaveLength(3);
     await card(frame, "Porto").locator("textarea").fill("The 15th.");
-    await frame.getByRole("button", { name: "Send" }).click();
+    await sendOn(frame, "Porto").click();
     await poll(() => card(frame, "Porto").locator(".filing").count()).toBe(1);
 
     await host.sendChatEvent({ kind: "turn_ended", stopReason: "cancelled" });
@@ -349,7 +419,7 @@ test("a stopped turn, or a failed one, leaves the answer kept and able to be sen
     expect(await card(frame, "Porto").locator("textarea").inputValue()).toBe("The 15th.");
     expect(await card(frame, "Porto").locator(".filing").count()).toBe(0);
 
-    await frame.getByRole("button", { name: "Send" }).click();
+    await sendOn(frame, "Porto").click();
     await poll(() => card(frame, "Porto").locator(".filing").count()).toBe(1);
     await host.sendChatEvent({ kind: "turn_failed", reason: "the harness died" });
     await poll(() => card(frame, "Porto").locator(".said").innerText()).toBe("The chat's turn failed before your answer was filed. It's still here: send it again.");
@@ -479,7 +549,7 @@ test("without post granted, Send can't be pressed, and says why", { skip, timeou
     await poll(() => questions(frame), { timeout: 10_000 }).toHaveLength(3);
     await card(frame, "Mira").locator("textarea").fill("Books.");
     await poll(() => frame.locator("#send-note").innerText()).toContain("wasn't granted sending to its chats");
-    expect(await frame.locator("#send").isDisabled()).toBe(true);
+    expect(await sendOn(frame, "Mira").isDisabled()).toBe(true);
     // Nor can Work through it with me, here or beside Brain Check.
     expect(await frame.locator("#work .work-button").isDisabled()).toBe(true);
     expect(await frame.locator("#work .note.warn").innerText()).toContain("wasn't granted sending to its chats");
@@ -539,7 +609,7 @@ test("Work through it with me, beside Brain Check with a topic: the topic goes i
     await poll(() => questions(frame), { timeout: 10_000 }).toHaveLength(3);
     // Something sent first opens a chat beside it; the next message goes there, without another.
     await card(frame, "Mira").locator("textarea").fill("Gardening books.");
-    await frame.getByRole("button", { name: "Send" }).click();
+    await sendOn(frame, "Mira").click();
     await poll(() => host.record.posts.length).toBe(1);
 
     await frame.getByRole("button", { name: "Helpers" }).click();

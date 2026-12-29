@@ -119,18 +119,12 @@ textarea, input[type="text"] {
 .dismiss-box { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
 .dismiss-box p { margin: 0; }
 .check { display: flex; align-items: center; gap: 6px; }
-.filing { margin-top: 10px; color: var(--primary); }
+.filing, .queued { margin-top: 10px; color: var(--primary); }
 .said { margin: 10px 0 0; }
 .warn-box { border-left: 3px solid var(--warn); padding-left: 10px; margin: 8px 0; }
 .warn-box p, .put-back-list p { margin: 0 0 4px; font-weight: 600; }
 .warn-box ul, .put-back-list ul { margin: 0; padding-left: 18px; }
-.send-bar {
-  position: sticky; bottom: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  margin-top: 14px; padding: 10px 14px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
-  box-shadow: var(--shadow);
-}
-.send-bar p { margin: 0; }
-#send-note { margin-top: 10px; }
+#send-note { margin: 0 0 10px; }
 
 /* ---- Work through it with me: on the Suggestions page, and in Brain Check's card on the Helpers page. */
 .work-card { margin-bottom: 14px; }
