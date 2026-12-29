@@ -526,6 +526,7 @@
         "- Set `state: answered` and `answered` to the time now. Add `## Answer` with my answer as I gave it, and `## Changes` with each note you changed: its path, and its text before and after. Leave none out: I see them in Helpers' History.",
         "- If you can't change a note an answer calls for, such as because this chat can't write there, leave that suggestion's `state: waiting`. Add `## Answer` with my answer, and under `## Couldn't change` the note's path and why. You can always write in `helpers`, as a chat of the Helpers app.",
         "- If an answer needs no note changed, mark it answered all the same, with no `## Changes`.",
+        "- A write your brain holds for review (`staged`) or declines isn't a change: put that note under `## Couldn't change`, saying so, and not under `## Changes`.",
       ].join("\n"),
     ].join("\n\n");
   }
@@ -546,7 +547,7 @@
         "- If it has changed since, don't write over it: leave it as it is.",
         "- If it was new (it has no text before), leave it: don't remove it.",
       ].join("\n"),
-      "Then, on the suggestion's note, as Helpers' DATA.md says: set `put-back` to the time now, list under `## Put back` each note you put back, its path in backticks, and under `## Couldn't put back` each one you didn't, its path in backticks and why, such as that it has changed since. Keep `state: answered`.",
+      "Then, on the suggestion's note, as Helpers' DATA.md says: set `put-back` to the time now, list under `## Put back` each note you put back, its path in backticks, and under `## Couldn't put back` each one you didn't, its path in backticks and why, such as that it has changed since, or that your brain held the write for review or declined it. Keep `state: answered`.",
     ].join("\n\n");
   }
 
@@ -645,8 +646,6 @@
     topicFrom,
     topicLine,
     withTopic,
-    SKILL,
-    SKILL_FOLDER,
     answersMessage,
     putBackMessage,
     runFrom,

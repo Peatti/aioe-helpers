@@ -324,6 +324,13 @@ test("a persona that can't write: the agent says why on the suggestion's note; i
     await frame.getByRole("button", { name: "Send" }).click();
     await poll(() => host.record.posts.length).toBe(2);
     expect(host.record.posts[1].text).toContain("My answer: Gardening books.");
+    // The persona still can't write: the agent writes the same why, which leaves the note as it was; once the turn
+    // ends, that is its word, and the answer is kept again rather than shown as being filed.
+    await poll(() => card(frame, "Mira").locator(".filing").count()).toBe(1);
+    await host.sendChatEvent({ kind: "turn_ended", stopReason: "end_turn" });
+    await poll(() => card(frame, "Mira").locator(".filing").count()).toBe(0);
+    expect(await card(frame, "Mira").locator("textarea").inputValue()).toBe("Gardening books.");
+    expect(await card(frame, "Mira").locator(".couldnt li").allInnerTexts()).toEqual([why]);
   });
 });
 
@@ -337,14 +344,14 @@ test("a stopped turn, or a failed one, leaves the answer kept and able to be sen
     await poll(() => card(frame, "Porto").locator(".filing").count()).toBe(1);
 
     await host.sendChatEvent({ kind: "turn_ended", stopReason: "cancelled" });
-    await poll(() => card(frame, "Porto").locator(".said").innerText()).toBe("The chat was stopped before your answer was filed. It's kept: send it again.");
+    await poll(() => card(frame, "Porto").locator(".said").innerText()).toBe("The chat was stopped before your answer was filed. It's still here: send it again.");
     expect(await card(frame, "Porto").locator("textarea").inputValue()).toBe("The 15th.");
     expect(await card(frame, "Porto").locator(".filing").count()).toBe(0);
 
     await frame.getByRole("button", { name: "Send" }).click();
     await poll(() => card(frame, "Porto").locator(".filing").count()).toBe(1);
     await host.sendChatEvent({ kind: "turn_failed", reason: "the harness died" });
-    await poll(() => card(frame, "Porto").locator(".said").innerText()).toBe("The chat's turn failed before your answer was filed. It's kept: send it again.");
+    await poll(() => card(frame, "Porto").locator(".said").innerText()).toBe("The chat's turn failed before your answer was filed. It's still here: send it again.");
     expect(await card(frame, "Porto").locator("textarea").inputValue()).toBe("The 15th.");
     expect(host.record.posts).toHaveLength(2);
     expect(noteNow(host, PORTO)).toBe(answering()[PORTO]);

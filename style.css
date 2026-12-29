@@ -144,7 +144,6 @@ pre {
 pre code { border: 0; padding: 0; background: none; }
 .tag.answered { color: var(--good); border-color: currentColor; }
 .tag.put-back { color: var(--primary); border-color: currentColor; }
-.history-empty { text-align: center; }
 
 @media (max-width: 560px) {
   .wrap { padding: 18px 14px 28px; }

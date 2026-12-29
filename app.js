@@ -111,7 +111,7 @@ const state = {
   drafts: new Map(),
   /**
    * What has been passed to the chat and not yet recorded, by suggestion path: `{ kind: "answer" | "put-back", answer,
-   * chat, was }`, where `was` is what the note said of it when it went, so the agent's word can be told from it.
+   * chat, version }`, where `version` is the suggestion note's when it went, so the agent's word can be told from it.
    */
   filing: new Map(),
   /** What to say near a suggestion about what the user last did to it, by path: `{ text, kind }`. */
@@ -180,10 +180,13 @@ function writeWords(outcome, what) {
 
 /** What to say for a message to the chat that the host refused. */
 function postProblem(error, what) {
-  if (error.code === "busy") return `The chat beside Helpers is in the middle of a turn, so ${what} wasn't sent. It's kept: send it again once the turn is done.`;
-  if (error.code === "unavailable") return `Helpers couldn't start a chat to send ${what} to just now. It's kept: try again.`;
-  return `Couldn't send ${what} to the chat (${error.code}): ${error.message}. It's kept: try again.`;
+  if (error.code === "busy") return `The chat beside Helpers is in the middle of a turn, so ${what} wasn't sent. It's still here: send it again once the turn is done.`;
+  if (error.code === "unavailable") return `Helpers couldn't start a chat to send ${what} to just now. It's still here: try again.`;
+  return `Couldn't send ${what} to the chat (${error.code}): ${error.message}. It's still here: try again.`;
 }
+
+/** The first outcome of a write's answer, or undefined when it gave none. */
+const firstOutcome = (outcomes) => (Array.isArray(outcomes) ? outcomes[0] : undefined);
 
 // ---- The screen.
 
@@ -509,7 +512,7 @@ async function writeSuggestion(suggestion, content, what) {
   let result = null;
   try {
     const { outcomes } = await request("aioe/brain.write", { path, content, intent: "replace", expect: suggestion.version ?? null });
-    const outcome = Array.isArray(outcomes) ? outcomes[0] : undefined;
+    const outcome = firstOutcome(outcomes);
     const words = writeWords(outcome, what);
     result = words === null ? "kept" : outcome?.outcome === "staged" ? "staged" : null;
     if (words) state.said.set(path, { text: words, kind: "warn" });
@@ -553,7 +556,7 @@ async function addTopic(path, topic) {
         intent: read ? "replace" : "create",
         expect: read ? read.version : null,
       });
-      const outcome = Array.isArray(outcomes) ? outcomes[0] : undefined;
+      const outcome = firstOutcome(outcomes);
       if (outcome?.outcome === "created" || outcome?.outcome === "updated") return sayTopic(path, `Added "${topic}" to your "Don't ask about" list.`, "info");
       if (outcome?.outcome === "staged") return sayTopic(path, `Your brain is holding "${topic}" for your "Don't ask about" list for review. It isn't on the list yet.`);
       if (outcome?.outcome === "declined") return sayTopic(path, `Your brain declined adding "${topic}" to your "Don't ask about" list, so it isn't on it.`);
@@ -572,8 +575,15 @@ function sayTopic(path, text, kind = "warn") {
   render();
 }
 
-/** What a note says of a suggestion's filing, so the agent's word on it can be told apart from what was there. */
-const wordOn = (s) => JSON.stringify([s.state, s.couldntChange, s.putBackAt, s.putBack, s.couldntPutBack]);
+/**
+ * Whether the agent has had its word on what was sent, from the suggestion's note as it is now: an answer once the
+ * note is no longer waiting, or the agent wrote it again saying what it couldn't change (the same why as before counts,
+ * as it is a new write); a put-back once the note says it was put back, or written again saying what wasn't.
+ */
+function recorded(filing, s) {
+  if (filing.kind === "answer") return s.state !== "waiting" || (s.version !== filing.version && s.couldntChange.length > 0);
+  return s.putBackAt !== null || (s.version !== filing.version && s.couldntPutBack.length > 0);
+}
 
 /** Send: every answer waiting on the page, in one message to the chat beside Helpers (`ui/message`). */
 async function sendAnswers() {
@@ -588,7 +598,7 @@ async function sendAnswers() {
   try {
     await post(answersMessage(answers));
     for (const [i, s] of ready.entries()) {
-      state.filing.set(s.path, { kind: "answer", answer: answers[i].answer, chat: state.chat, was: wordOn(s) });
+      state.filing.set(s.path, { kind: "answer", answer: answers[i].answer, chat: state.chat, version: s.version });
       state.drafts.delete(s.path);
       state.said.delete(s.path);
     }
@@ -607,7 +617,7 @@ async function sendAnswers() {
 async function putItBack(suggestion) {
   if (state.filing.has(suggestion.path)) return;
   state.said.delete(suggestion.path);
-  state.filing.set(suggestion.path, { kind: "put-back", answer: suggestion.answer, chat: state.chat, was: wordOn(suggestion) });
+  state.filing.set(suggestion.path, { kind: "put-back", answer: suggestion.answer, chat: state.chat, version: suggestion.version });
   render();
   try {
     await post(putBackMessage(suggestion));
@@ -640,12 +650,22 @@ function chatEvent(event) {
       state.filing.delete(path);
       if (filing.kind === "answer") {
         state.drafts.set(path, filing.answer);
-        state.said.set(path, { text: `${why} before your answer was filed. It's kept: send it again.`, kind: "warn" });
+        state.said.set(path, { text: `${why} before your answer was filed. It's still here: send it again.`, kind: "warn" });
       } else state.said.set(path, { text: `${why} before this was put back. Nothing was recorded: try again.`, kind: "warn" });
     }
     return void loadAll();
   }
-  if (event.kind === "turn_ended") return void loadAll();
+  if (event.kind === "turn_ended") {
+    // The turn is over: an answer whose note says what couldn't be changed has had the agent's word, even when it
+    // wrote the same why as before, which leaves the note as it was.
+    void loadAll().then(() => {
+      for (const [path, filing] of state.filing) {
+        const s = state.suggestions.find((each) => each.path === path);
+        if (filing.kind === "answer" && (filing.chat === null || filing.chat === state.chat) && s?.couldntChange.length) state.filing.delete(path);
+      }
+      render();
+    });
+  }
 }
 
 /**
@@ -656,7 +676,7 @@ function settleFiling() {
   for (const [path, filing] of state.filing) {
     const s = state.suggestions.find((each) => each.path === path);
     if (!s) continue;
-    if (wordOn(s) !== filing.was) state.filing.delete(path);
+    if (recorded(filing, s)) state.filing.delete(path);
   }
 }
 
@@ -737,7 +757,7 @@ async function ensureDontAsk() {
   try {
     const { outcomes } = await request("aioe/brain.write", { path: DONT_ASK_PATH, content: DONT_ASK_NOTE, intent: "create", expect: null });
     state.dontAskWritten = true;
-    state.dontAskMessage = describeOutcome(Array.isArray(outcomes) ? outcomes[0] : undefined);
+    state.dontAskMessage = describeOutcome(firstOutcome(outcomes));
   } catch (error) {
     if (error.code === "conflict") return;
     state.dontAskMessage = `Couldn't make the "Don't ask about" note (${error.code}): ${error.message}. Brain Check can't run until your brain has a helpers branch.`;

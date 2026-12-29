@@ -299,6 +299,7 @@ test("Send's message: every answer, the skill named, the answers as approval, an
     "`## Couldn't change`",
     "leave that suggestion's `state: waiting`",
     "You can always write in `helpers`",
+    "isn't a change: put that note under `## Couldn't change`",
   ]) assert.ok(text.includes(part), part);
   assert.ok(H.answersMessage([{ path: "p", question: "Q?", answer: "A" }]).startsWith("My answer to Helpers' question"));
 });
