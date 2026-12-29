@@ -1,0 +1,15 @@
+{
+  "name": "aioe-helpers",
+  "version": "0.0.0",
+  "description": "Helpers, an app for the AIOE: the home for its proactive helpers, which suggest and never change anything unasked. The first is Brain Check.",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test",
+    "check": "npm test",
+    "app-check": "node \"${AIOE_HOME:-../AIOE}/spec/apps/test-kit/app-check/main.ts\" ."
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
