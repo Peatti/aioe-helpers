@@ -16,6 +16,7 @@
   const SUGGESTIONS_PATH = "helpers/suggestions";
   const RUNS_PATH = "helpers/runs";
   const DONT_ASK_PATH = "helpers/dont-ask-about";
+  const CHATS_PATH = "helpers/chats";
 
   /** The states a suggestion can be in. */
   const STATES = ["waiting", "snoozed", "answered", "dismissed"];
@@ -45,6 +46,22 @@
     "Topics no helper asks you about. Put each on a line of its own, starting with a dash, such as `- my old flat`. Take one out to be asked about it again. Only you add to this list: a helper never does.",
     "",
   ].join("\n");
+
+  /**
+   * The chats Helpers started itself, to file answers in, by session ID, as its note keeps them: Helpers sends only to
+   * one of these, never to a helper's run chat, whose persona may not write where the answers go.
+   */
+  const CHATS_NOTE_HEAD = [
+    "---",
+    'title: "Helpers\' chats"',
+    "---",
+    "# Helpers' chats",
+    "",
+    "The chats Helpers started to file your answers in, oldest first. Helpers sends to the newest of them that is still open, and starts a new one when none is. Helpers keeps this note: you needn't change it.",
+    "",
+  ].join("\n");
+  /** How many of its chats Helpers remembers: the newest. */
+  const CHATS_KEPT = 20;
 
   // ---- Notes in general.
 
@@ -641,12 +658,36 @@
     return listItems(parseNote(content).body);
   }
 
+  /** The session IDs on Helpers' chats note, oldest first; none for no note. */
+  function chatsFrom(content) {
+    return typeof content === "string" ? listItems(parseNote(content).body) : [];
+  }
+
+  /** Helpers' chats note with `chat` added as the newest, once, keeping the newest CHATS_KEPT. */
+  function withChat(content, chat) {
+    const ids = [...chatsFrom(content).filter((id) => id !== chat), chat].slice(-CHATS_KEPT);
+    return `${CHATS_NOTE_HEAD}\n${ids.map((id) => `- \`${id}\``).join("\n")}\n`;
+  }
+
+  /**
+   * The chat Helpers should send to, from the chats `aioe/chats.list` gives and the IDs on its note: the newest of its
+   * own that is open, or null to start one.
+   */
+  function filingChat(chats, ids) {
+    const own = new Set(ids);
+    const open = (Array.isArray(chats) ? chats : []).filter((chat) => chat && own.has(chat.id) && chat.status === "open");
+    open.sort((a, b) => String(b.lastActiveAt ?? "").localeCompare(String(a.lastActiveAt ?? "")));
+    return open[0]?.id ?? null;
+  }
+
   const api = {
     BRANCH,
     SUGGESTIONS_PATH,
     RUNS_PATH,
     DONT_ASK_PATH,
     DONT_ASK_NOTE,
+    CHATS_PATH,
+    CHATS_KEPT,
     STATES,
     HELPERS,
     parseNote,
@@ -680,6 +721,9 @@
     foundWords,
     helpersShown,
     dontAskFrom,
+    chatsFrom,
+    withChat,
+    filingChat,
   };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.Helpers = api;

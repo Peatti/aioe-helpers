@@ -7,6 +7,7 @@ helpers/
   dont-ask-about.md            the "Don't ask about" list, yours to edit
   suggestions/<id>.md          one note per suggestion, from any helper
   runs/<helper>.md             one note per helper: when it last ran and what it found
+  chats.md                     the chats Helpers started, which it sends your answers to
 ```
 
 Every note here is Markdown with YAML front matter. Front-matter values are plain or quoted (JSON-style double quotes, or YAML single quotes), and a list is written either `[a, "b"]` or as `- item` lines under its key. Helpers ignores fields and sections it doesn't know, and keeps them when it changes a note.
@@ -111,9 +112,24 @@ Serviced each March by Hollis Heating (0161 496 0000), since 2026.
 
 - **Snooze and Dismiss** are Helpers' own writes, on the suggestion's note, at the version it read: `state: snoozed` with `until`, or `state: dismissed` with `dismissed`. A note changed since isn't written over: Helpers reads it again and shows it as it is now.
 - **Don't ask about this topic,** offered with Dismiss, adds one list item to the end of the "Don't ask about" note, after showing the user the line, the question by default, to change.
-- **Send** passes the answers waiting on the page, all in one message, to a chat beside Helpers. That chat's agent files each one: it changes only the notes the answer calls for, then records on the suggestion's note `state: answered`, `answered`, `## Answer` and `## Changes`, or, for a note it can't change, `## Couldn't change`. A write the brain holds for review or declines isn't a change: it goes under `## Couldn't change`, never `## Changes`. The answer is the user's approval: it asks no second question. The message names the `brain-check` skill, which an agent that lacks it says, telling the user to add it from Helpers' `examples/library/`.
+- **Send,** on each suggestion, passes its answer to Helpers' chat (see [`helpers/chats.md`](#helperschatsmd)). Answers sent while that chat's turn runs wait, and go together, in one message, when it ends. That chat's agent files each one: it changes only the notes the answer calls for, then records on the suggestion's note `state: answered`, `answered`, `## Answer` and `## Changes`, or, for a note it can't change, `## Couldn't change`. A write the brain holds for review or declines isn't a change: it goes under `## Couldn't change`, never `## Changes`. The answer is the user's approval: it asks no second question. The message names the `brain-check` skill, which an agent that lacks it says, telling the user to add it from Helpers' `examples/library/`.
 - **Work through it with me,** on the Suggestions page and beside Brain Check, passes a message to a chat beside Helpers, naming the `brain-check` skill and the topic the user typed, if any. That chat's agent asks the user one question at a time, with no daily limit, and updates the notes as answers come; a waiting suggestion an answer settles is recorded as Send's are: `state: answered`, `answered`, `## Answer` and `## Changes`, or `## Couldn't change`. When it can't change a note for a question it asked new in the chat, with no suggestion note yet, it writes one, as any suggestion is written, with `## Why` and `## What would get better`, `state: waiting`, the answer under `## Answer` and `## Couldn't change`, so the answer is kept.
 - **Put it back,** from History, passes a message to a chat beside Helpers, whose agent writes each changed note's text before back, but only over its text after, never over a change made since, then records `put-back`, `## Put back` and `## Couldn't put back`.
+
+## `helpers/chats.md`
+
+The chats Helpers started itself, by session ID, oldest first, the newest 20. Helpers writes it, never a helper. Send, Work through it with me and Put it back go to the newest of these that is still open, which Helpers puts beside it first (`aioe/chats.show`). With none open, Helpers puts no chat beside it, so the host starts one with the persona picked in the chat column (apps spec S20), and Helpers adds it here. So a message never goes to a helper's run chat, whose persona may write only in `helpers`, nor to a chat the user started.
+
+```markdown
+---
+title: "Helpers' chats"
+---
+# Helpers' chats
+
+The chats Helpers started to file your answers in, oldest first. Helpers sends to the newest of them that is still open, and starts a new one when none is. Helpers keeps this note: you needn't change it.
+
+- `0b6f2c1e-5d3a-4e8f-9a71-2c4d6e8f0a1b`
+```
 
 ## `helpers/runs/<helper>.md`
 

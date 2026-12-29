@@ -5,19 +5,26 @@
 // chat. The first time it is opened it writes the empty "Don't ask about" note, so the brain holds the `helpers` branch
 // before a helper's first run.
 // It speaks the host protocol of the apps spec 0.7: ui/initialize first, ui/notifications/initialized once answered,
-// then aioe/brain.*. Snooze and Dismiss write the suggestion's note itself. Send and Put it back go through a chat
-// beside the app (`post`, ui/message), whose agent changes the notes, as the app can write only in `helpers`; and the
-// app is told the chat's events (`events`), reading its notes again as the agent works, and taking a failed or stopped
-// turn as the answer not filed. "Work through it with me", on the Suggestions page and beside Brain Check, asks that
-// chat to work with the user, one question at a time, with the brain-check skill; the page keeps up as it goes.
+// then aioe/brain.*. Snooze and Dismiss write the suggestion's note itself. Each suggestion's Send, and Put it back, go
+// through a chat beside the app (`post`, ui/message), whose agent changes the notes, as the app can write only in
+// `helpers`; and the app is told the chat's events (`events`), reading its notes again as the agent works, and taking a
+// failed or stopped turn as the answer not filed. "Work through it with me", on the Suggestions page and beside Brain
+// Check, asks that chat to work with the user, one question at a time, with the brain-check skill; the page keeps up as
+// it goes. With `chats`, that chat is always one Helpers started itself, as its chats note lists them, never a helper's
+// run chat, whose persona may not write where the answers go: Helpers puts its newest open one beside it, or none, so
+// the host starts one with the persona picked in the chat column. A Send while that chat's turn runs waits for the turn.
 
-const VERSION = "0.3.0";
+const VERSION = "0.4.0";
 const {
   BRANCH,
   SUGGESTIONS_PATH,
   RUNS_PATH,
   DONT_ASK_PATH,
   DONT_ASK_NOTE,
+  CHATS_PATH,
+  chatsFrom,
+  withChat,
+  filingChat,
   today,
   dayWords,
   helperOf,
@@ -82,6 +89,7 @@ window.addEventListener("message", (event) => {
   if (message.method === "ui/notifications/host-context-changed") applyContext(message.params ?? {});
   if (message.method === "aioe/notifications/chat-shown") state.chat = typeof message.params?.chat === "string" ? message.params.chat : null;
   if (message.method === "aioe/notifications/chat-event") chatEvent(message.params?.event);
+  if (message.method === "aioe/notifications/chats-changed" && state.queue.size) void pump();
 });
 
 // ---- State.
@@ -90,8 +98,8 @@ const state = {
   context: { timeZone: undefined, locale: undefined },
   /** The branches the host lets Helpers write now. */
   branches: [],
-  /** Which chat abilities it has now: `events` and `post` are the ones it asks for. */
-  abilities: { events: false, post: false },
+  /** Which chat abilities it has now: `events`, `post` and `chats` are the ones it asks for. */
+  abilities: { events: false, post: false, chats: false },
   /** The chat beside it, if any, as the last `chat-shown` said. */
   chat: null,
   page: "suggestions",
@@ -109,7 +117,7 @@ const state = {
   dontAskMessage: null,
   /** Whether this open has written the "Don't ask about" note, whatever the brain answered. */
   dontAskWritten: false,
-  /** The answers waiting on the page for Send, by suggestion path: typed, or a ready-made reply tapped. */
+  /** The answers typed on the page, or a ready-made reply tapped, by suggestion path, until their Send. */
   drafts: new Map(),
   /**
    * What has been passed to the chat and not yet recorded, by suggestion path: `{ kind: "answer" | "put-back", answer,
@@ -120,9 +128,14 @@ const state = {
   said: new Map(),
   /** The suggestion whose Dismiss is open, and its "Don't ask about this topic" choice and line. */
   dismissing: null,
-  /** Whether Send is waiting on the host, and what to say about the last one. */
-  sending: false,
-  sendMessage: null,
+  /**
+   * Answers whose Send was pressed and that haven't gone to the chat yet, by suggestion path, in the order pressed:
+   * `{ path, question, answer, version }`. They go together, in one message, as soon as the chat can take one.
+   */
+  queue: new Map(),
+  /** Whether a message for the queue is on its way; whether the last try found the chat in the middle of a turn. */
+  posting: false,
+  waitingForTurn: false,
   /**
    * "Work through it with me": the topic typed in its box, by where the box is (`suggestions` or `helpers`), whether
    * its message is on its way, and what to say about the last one, with where it was pressed.
@@ -240,16 +253,10 @@ function draftOf(suggestion) {
   return state.drafts.has(suggestion.path) ? state.drafts.get(suggestion.path) : suggestion.answer;
 }
 
-/** The waiting suggestions with an answer ready to send, in the page's order. */
-function readyToSend(shown) {
-  return shown.filter((s) => !state.filing.has(s.path) && draftOf(s).trim() !== "");
-}
-
 function renderSuggestions() {
   const list = $("suggestions");
   list.replaceChildren();
   $("empty").hidden = true;
-  $("send-bar").hidden = true;
   note("send-note", "");
   if (state.loading) return note("suggestions-note", "");
   if (state.suggestionsProblem) return note("suggestions-note", state.suggestionsProblem, "warn");
@@ -260,7 +267,7 @@ function renderSuggestions() {
     state.unread ? `${state.unread} suggestion ${state.unread === 1 ? "note" : "notes"} couldn't be read, so ${state.unread === 1 ? "it isn't" : "they aren't"} shown.` : "",
     "warn",
   );
-  renderSendBar(shown);
+  if (shown.length) note("send-note", sendProblem(), "warn");
   if (!shown.length) {
     // Notes that couldn't be read may be waiting on the user: no good news then, only the warning above.
     if (state.unread) return;
@@ -274,17 +281,13 @@ function renderSuggestions() {
   for (const suggestion of shown) list.append(suggestionItem(suggestion, day));
 }
 
-function renderSendBar(shown) {
-  const ready = readyToSend(shown);
-  const bar = $("send-bar");
-  bar.hidden = ready.length === 0 && !state.sendMessage;
-  $("send-count").textContent = ready.length ? `${ready.length} ${ready.length === 1 ? "answer" : "answers"} ready to send.` : "";
-  $("send").hidden = ready.length === 0;
-  $("send").disabled = state.sending || !state.abilities.post;
-  $("send").textContent = state.sending ? "Sending…" : ready.length > 1 ? `Send ${ready.length} answers` : "Send";
-  if (!state.abilities.post && ready.length) {
-    note("send-note", "Helpers wasn't granted sending to its chats, so answers can't be sent. You can grant it on the Apps page.", "warn");
-  } else note("send-note", state.sendMessage?.text ?? "", state.sendMessage?.kind ?? "info");
+/** Why Send can't work as it should, when it can't: an ability not granted. */
+function sendProblem() {
+  if (!state.abilities.post) return "Helpers wasn't granted sending to its chats, so answers can't be sent. You can grant it on the Apps page.";
+  if (!state.abilities.chats) {
+    return "Helpers wasn't granted managing its chats, so it sends your answers to whichever chat is beside it, which may not be able to change your notes. You can grant it on the Apps page.";
+  }
+  return "";
 }
 
 /** What was said about what the user did to a suggestion, near it. */
@@ -326,6 +329,13 @@ function suggestionItem(suggestion, day) {
     );
   }
   const said = saidAbout(suggestion.path);
+  const queued = state.queue.get(suggestion.path);
+  if (queued) {
+    const how = state.waitingForTurn && !state.posting ? "Waiting for the chat to finish its turn: " : "Sending: ";
+    item.append(element("p", { className: "queued", role: "status" }, element("b", { textContent: how }), queued.answer));
+    if (said) item.append(said);
+    return item;
+  }
   const filing = state.filing.get(suggestion.path);
   if (filing) {
     item.append(element("p", { className: "filing", role: "status" }, element("b", { textContent: "Being filed: " }), filing.answer));
@@ -367,14 +377,23 @@ function answerBox(suggestion) {
   field.setAttribute("aria-label", `Your answer to: ${suggestion.question}`);
   field.addEventListener("input", () => {
     state.drafts.set(path, field.value);
-    renderSendBar(shownSuggestions(state.suggestions, today(state.context.timeZone)));
+    const send = field.closest(".suggestion")?.querySelector(".send");
+    if (send) send.disabled = !canSend(suggestion);
   });
   box.append(field);
   return box;
 }
 
+/** Whether a suggestion's Send can be pressed now: an answer to send, and the chat to send it to. */
+function canSend(suggestion) {
+  return state.abilities.post && !state.busy.has(suggestion.path) && draftOf(suggestion).trim() !== "";
+}
+
 function actions(suggestion) {
   const busy = state.busy.has(suggestion.path);
+  const send = element("button", { type: "button", className: "btn send", textContent: "Send", disabled: !canSend(suggestion) });
+  send.setAttribute("aria-label", `Send your answer to: ${suggestion.question}`);
+  send.addEventListener("click", () => sendAnswer(suggestion));
   const snooze = element("button", { type: "button", className: "btn ghost snooze", textContent: "Snooze a week", disabled: busy });
   snooze.addEventListener("click", () => snoozeIt(suggestion));
   const dismiss = element("button", { type: "button", className: "btn ghost dismiss", textContent: "Dismiss", disabled: busy });
@@ -382,7 +401,7 @@ function actions(suggestion) {
     state.dismissing = { path: suggestion.path, topic: false, line: topicFrom(suggestion.question) };
     render();
   });
-  return element("div", { className: "actions" }, snooze, dismiss);
+  return element("div", { className: "actions" }, send, snooze, dismiss);
 }
 
 /** Dismiss, open: never asked again, and "Don't ask about this topic" with its line shown first, to change. */
@@ -539,7 +558,6 @@ for (const page of PAGES) {
   });
 }
 $("refresh").addEventListener("click", () => loadAll());
-$("send").addEventListener("click", () => sendAnswers());
 
 // ---- What the user does.
 
@@ -628,32 +646,83 @@ function recorded(filing, s) {
   return s.putBackAt !== null || (s.version !== filing.version && s.couldntPutBack.length > 0);
 }
 
-/** Send: every answer waiting on the page, in one message to the chat beside Helpers (`ui/message`). */
-async function sendAnswers() {
-  if (state.sending) return;
-  const shown = shownSuggestions(state.suggestions, today(state.context.timeZone));
-  const ready = readyToSend(shown);
-  if (!ready.length) return;
-  const answers = ready.map((s) => ({ path: s.path, question: s.question, answer: draftOf(s).trim() }));
-  state.sending = true;
-  state.sendMessage = null;
+/**
+ * A suggestion's Send: its answer joins the queue, which goes to Helpers' chat as soon as that chat can take a message,
+ * with any other answers pressed meanwhile.
+ */
+function sendAnswer(suggestion) {
+  if (!canSend(suggestion) || state.queue.has(suggestion.path) || state.filing.has(suggestion.path)) return;
+  const answer = draftOf(suggestion).trim();
+  state.queue.set(suggestion.path, { path: suggestion.path, question: suggestion.question, answer, version: suggestion.version });
+  state.drafts.delete(suggestion.path);
+  state.said.delete(suggestion.path);
+  render();
+  void pump();
+}
+
+/**
+ * Sends every queued answer, in one message, to Helpers' chat. While a turn runs there the answers wait, and go when it
+ * ends (`turn_ended`, `turn_failed` or `chats-changed`). Any other refusal hands them back to send again.
+ */
+async function pump() {
+  if (state.posting || !state.queue.size) return;
+  state.posting = true;
+  const items = [...state.queue.values()];
   render();
   try {
-    await post(answersMessage(answers));
-    for (const [i, s] of ready.entries()) {
-      state.filing.set(s.path, { kind: "answer", answer: answers[i].answer, chat: state.chat, version: s.version });
-      state.drafts.delete(s.path);
-      state.said.delete(s.path);
+    await placeChat();
+    await post(answersMessage(items.map(({ path, question, answer }) => ({ path, question, answer }))));
+    state.waitingForTurn = false;
+    const refresh = state.abilities.events ? null : { text: "Helpers isn't told what the chat does, so press Refresh to see what it filed.", kind: "info" };
+    for (const item of items) {
+      state.queue.delete(item.path);
+      state.filing.set(item.path, { kind: "answer", answer: item.answer, chat: state.chat, version: item.version });
+      if (refresh) state.said.set(item.path, refresh);
     }
-    const until = answers.length === 1 ? "It shows as being filed until the chat has recorded it." : "They show as being filed until the chat has recorded them.";
-    const refresh = state.abilities.events ? "" : " Helpers isn't told what the chat does, so press Refresh to see what it filed.";
-    state.sendMessage = { text: `Sent to the chat beside Helpers. ${until}${refresh}`, kind: "info" };
+    await rememberChat(state.chat);
   } catch (error) {
-    state.sendMessage = { text: postProblem(error, answers.length === 1 ? "your answer" : "your answers"), kind: "warn" };
+    if (error.code === "busy") state.waitingForTurn = true;
+    else {
+      state.waitingForTurn = false;
+      for (const item of items) {
+        state.queue.delete(item.path);
+        state.drafts.set(item.path, item.answer);
+        state.said.set(item.path, { text: postProblem(error, "your answer"), kind: "warn" });
+      }
+    }
   } finally {
-    state.sending = false;
+    state.posting = false;
   }
   render();
+  // Answers pressed while this one was on its way.
+  if (!state.waitingForTurn && state.queue.size) void pump();
+}
+
+/**
+ * With `chats`: puts Helpers' own chat beside it before a message, its newest open one on its chats note, or none, so
+ * the host starts one (S20). Never a helper's run chat, or one the user started, whose persona may not write the notes.
+ * Without `chats`, the message goes to whichever chat is beside it, as before.
+ */
+async function placeChat() {
+  if (!state.abilities.chats) return;
+  const [{ chats }, mine] = await Promise.all([request("aioe/chats.list", {}), readNote(CHATS_PATH).catch(() => null)]);
+  const chat = filingChat(chats, chatsFrom(mine?.content));
+  if (chat !== state.chat) await request("aioe/chats.show", { chat });
+}
+
+/** Adds the chat a message just went to to Helpers' chats note, when it is new there. A failure only loses the reuse. */
+async function rememberChat(chat) {
+  if (!state.abilities.chats || typeof chat !== "string") return;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const read = await readNote(CHATS_PATH);
+      if (chatsFrom(read?.content).includes(chat)) return;
+      await request("aioe/brain.write", { path: CHATS_PATH, content: withChat(read?.content, chat), intent: read ? "replace" : "create", expect: read ? read.version : null });
+      return;
+    } catch (error) {
+      if (error.code !== "conflict") return;
+    }
+  }
 }
 
 /** Put it back: an answered suggestion's changes, undone through the chat, never over a change since. */
@@ -663,9 +732,11 @@ async function putItBack(suggestion) {
   state.filing.set(suggestion.path, { kind: "put-back", answer: suggestion.answer, chat: state.chat, version: suggestion.version });
   render();
   try {
+    await placeChat();
     await post(putBackMessage(suggestion));
     const filing = state.filing.get(suggestion.path);
     if (filing) filing.chat = state.chat;
+    await rememberChat(state.chat);
   } catch (error) {
     state.filing.delete(suggestion.path);
     state.said.set(suggestion.path, { text: postProblem(error, "it"), kind: "warn" });
@@ -685,7 +756,9 @@ async function workThrough(where) {
   render();
   const topic = state.topics[where].trim();
   try {
+    await placeChat();
     await post(workThroughMessage(topic));
+    await rememberChat(state.chat);
     state.topics[where] = "";
     const keepUp = state.abilities.events ? "This page keeps up as it updates your notes." : "Helpers isn't told what the chat does, so press Refresh to see what it filed.";
     state.workMessage = { where, kind: "info", text: `Sent to the chat beside Helpers${topic ? `, about "${topic}"` : ""}. Brain Check asks you there, one question at a time. ${keepUp}` };
@@ -697,8 +770,10 @@ async function workThrough(where) {
   render();
 }
 
+/** A message to the chat beside Helpers; with `chats`, naming it, so it never lands in another (S24). */
 async function post(text) {
-  await request("ui/message", { role: "user", content: [{ type: "text", text }] });
+  const named = state.abilities.chats && typeof state.chat === "string" ? { _meta: { "aioe/chat": state.chat } } : {};
+  await request("ui/message", { role: "user", content: [{ type: "text", text }], ...named });
 }
 
 // ---- The chat beside it: its events keep the page up to date.
@@ -720,9 +795,11 @@ function chatEvent(event) {
         state.said.set(path, { text: `${why} before your answer was filed. It's still here: send it again.`, kind: "warn" });
       } else state.said.set(path, { text: `${why} before this was put back. Nothing was recorded: try again.`, kind: "warn" });
     }
+    void pump();
     return void loadAll();
   }
   if (event.kind === "turn_ended") {
+    void pump();
     // The turn is over: an answer whose note says what couldn't be changed has had the agent's word, even when it
     // wrote the same why as before, which leaves the note as it was.
     void loadAll().then(() => {
@@ -898,7 +975,7 @@ async function start() {
   notify("ui/notifications/initialized", {});
   const apps = result?.hostCapabilities?.experimental?.["aioe/apps"] ?? {};
   state.branches = Array.isArray(apps.branches) ? apps.branches : [];
-  state.abilities = { events: apps.chat?.events === true, post: apps.chat?.post === true };
+  state.abilities = { events: apps.chat?.events === true, post: apps.chat?.post === true, chats: apps.chat?.chats === true };
   applyContext(result?.hostContext ?? {});
   await loadAll();
 }

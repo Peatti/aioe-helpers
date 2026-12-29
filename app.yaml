@@ -9,3 +9,4 @@ branches: [helpers]
 chat:
   events: {}
   post: {}
+  chats: {}
