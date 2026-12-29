@@ -496,7 +496,7 @@ function workBox(where) {
   field.setAttribute("aria-label", "A topic to work through (optional)");
   field.addEventListener("input", () => (state.topics[where] = field.value));
   field.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") workThrough(where);
+    if (event.key === "Enter" && !event.isComposing) workThrough(where);
   });
   const button = element("button", { type: "button", className: "btn work-button", textContent: state.working ? "Sending…" : "Work through it with me", disabled: state.working || !state.abilities.post });
   button.addEventListener("click", () => workThrough(where));

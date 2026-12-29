@@ -86,7 +86,7 @@ function write({ path, content, intent }) {
   const entry = { path: at, intent, content };
   if (!WRITES_ALL && !WRITE_SCOPE.includes(at.split("/")[0])) {
     if (LOG) appendFileSync(LOG, `${JSON.stringify({ ...entry, outcome: "outside_scope" })}\n`);
-    return { error: { code: "outside_scope", message: `you can write only to the branches ${WRITE_SCOPE.join(", ")}` } };
+    return { error: { code: "outside_scope", message: `${at} is outside what you may write. ${SCOPE_WORDS}` } };
   }
   const had = notes.get(at);
   let outcome;
